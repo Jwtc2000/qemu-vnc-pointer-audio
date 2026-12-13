@@ -7,7 +7,7 @@ stream (QEMU's VNC audio extension) and never requests the picture or sends keys
   qemu_vnc_audio.py [--port 5910] [--wait]          stream until the guest stops; --wait retries until it is up
   qemu_vnc_audio.py [--port 5910] --stats SECONDS   listen for SECONDS and print what was heard instead
 """
-import argparse, select, socket, struct, sys, time
+import argparse, os, select, socket, struct, sys, time
 
 ENC_AUDIO = -259
 RATE, CHANNELS = 44100, 2
@@ -15,7 +15,7 @@ DEADLINE = None          # set in --stats mode: stop listening at this time
 
 
 def listener_gone():
-    """True when whoever was reading our output (the ssh connection) has gone away."""
+    """True when whoever was reading our output (a pipe or a remote shell) has gone away."""
     p = select.poll(); p.register(1, select.POLLERR | select.POLLHUP)
     return bool(p.poll(0))
 
@@ -38,6 +38,15 @@ def recvn(s, n):
     return bytes(buf)
 
 
+def skip(s, n):
+    """Read and throw away n bytes without holding them all in memory."""
+    while n > 0:
+        part = s.recv(min(n, 65536))
+        if not part:
+            raise EOFError
+        n -= len(part)
+
+
 def connect(port):
     s = socket.create_connection(('127.0.0.1', port), timeout=10)
     ver = recvn(s, 12)
@@ -52,7 +61,7 @@ def connect(port):
         raise RuntimeError('the display refused the connection')
     s.sendall(b'\x01')                                   # shared: do not disconnect anyone else
     recvn(s, 20)                                         # width, height, pixel format
-    recvn(s, struct.unpack('>I', recvn(s, 4))[0])        # name
+    skip(s, struct.unpack('>I', recvn(s, 4))[0])         # name
     s.sendall(struct.pack('>BxHi', 2, 1, ENC_AUDIO))     # the only thing we ask for: audio
     s.sendall(struct.pack('>BBHBBI', 255, 1, 2, 3, CHANNELS, RATE))   # format: S16, stereo, 44100
     s.sendall(struct.pack('>BBH', 255, 1, 0))            # enable
@@ -70,7 +79,10 @@ def messages(s):
             if sub != 1:
                 raise RuntimeError('unexpected server message 255/%d' % sub)
             if op == 2:
-                yield 'data', recvn(s, struct.unpack('>I', recvn(s, 4))[0])
+                n = struct.unpack('>I', recvn(s, 4))[0]
+                if n > 16 << 20:
+                    raise RuntimeError('the server announced %d bytes of sound in one message' % n)
+                yield 'data', recvn(s, n)
             else:
                 yield ('begin' if op == 1 else 'end'), b''
         elif t == 0:                                     # framebuffer update: only data-less acknowledgements expected
@@ -81,9 +93,9 @@ def messages(s):
         elif t == 2:
             pass                                         # bell
         elif t == 3:
-            recvn(s, struct.unpack('>3xI', recvn(s, 7))[0])   # clipboard text
+            skip(s, struct.unpack('>3xI', recvn(s, 7))[0])    # clipboard text
         elif t == 1:
-            recvn(s, 6 * struct.unpack('>xHH', recvn(s, 5))[1])   # colour map
+            skip(s, 6 * struct.unpack('>xHH', recvn(s, 5))[1])    # colour map
         else:
             raise RuntimeError('unexpected server message %d' % t)
 
@@ -112,6 +124,14 @@ def stats(port, seconds):
           % (begins, nbytes, secs, peak, ('%d Hz' % (crossings / 2 / secs)) if secs > 0.2 and peak > 200 else 'n/a'))
 
 
+def quiet_exit():
+    """Point standard output at nothing, so that Python's flush at exit cannot fail on the closed pipe."""
+    try:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    except OSError:
+        pass
+
+
 def stream(port, wait):
     out = sys.stdout.buffer
     told = False
@@ -132,10 +152,10 @@ def stream(port, wait):
             for kind, data in messages(s):
                 if kind == 'data':
                     out.write(data); out.flush()
+        except BrokenPipeError:                          # our listener left (must come before ConnectionError, its parent)
+            quiet_exit(); return
         except (EOFError, ConnectionError):
             sys.stderr.write('the VM closed the connection\n'); sys.stderr.flush()
-        except BrokenPipeError:
-            return
         finally:
             s.close()
         if not wait:
@@ -152,9 +172,10 @@ def main():
     try:
         stats(a.port, a.stats) if a.stats else stream(a.port, a.wait)
     except (BrokenPipeError, KeyboardInterrupt):
-        pass
+        quiet_exit()
     except (RuntimeError, OSError, EOFError) as e:
-        sys.exit('vncaudio: %s' % (e or 'connection closed'))
+        sys.exit('qemu_vnc_audio: %s' % (e or 'connection closed'))
 
 
-main()
+if __name__ == "__main__":
+    main()
