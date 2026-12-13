@@ -43,31 +43,44 @@ Three small Python scripts, standard library only (the MP3 stream also needs the
 
 ## How it fits together
 
-Arrows show who connects to whom, with the default ports. Picture and sound travel back along the same connections.
-Everything is on `127.0.0.1`.
-
-**Fix 1, the pointer**
+Both fixes in use, with the default ports:
 
 ```mermaid
 flowchart LR
-    V["VNC viewer"] -- "port 5910" --> R["vnc_pointer_relay.py"]
-    R -- "port 5911" --> Q["QEMU VNC display"]
-    Q --- G(["Guest with a PS/2 mouse"])
+    accTitle: Both fixes in use, with the default ports
+    accDescr: The VNC viewer connects to the pointer relay on TCP port 5910, and the relay connects to the VNC display of QEMU on TCP port 5911. The web browser connects to audio_web.py over HTTP on TCP port 8610. For each listener that is playing, audio_web.py starts qemu_vnc_audio.py, which connects to port 5910 like a viewer and asks for the sound only. For the MP3 stream audio_web.py also starts the lame encoder. Everything on the machine that runs QEMU listens on 127.0.0.1 only.
+    V["VNC viewer<br/>picture, pointer, keys"]
+    B["Web browser<br/>sound player"]
+    subgraph host["Machine that runs QEMU: every listener is on 127.0.0.1"]
+        R["vnc_pointer_relay.py<br/>paces pointer moves"]
+        W["audio_web.py<br/>sound page"]
+        A["qemu_vnc_audio.py<br/>sound reader"]
+        L["lame<br/>MP3 encoder"]
+        subgraph qemu["QEMU"]
+            Q["VNC display :11<br/>with audiodev="]
+            G["Guest system<br/>emulated PS/2 mouse and sound card"]
+        end
+    end
+    V -- "VNC, TCP 5910" --> R
+    R -- "VNC, TCP 5911" --> Q
+    B -- "HTTP, TCP 8610" --> W
+    W -. "starts, reads its output" .-> A
+    W -. "starts, for the MP3 stream" .-> L
+    A -- "VNC, TCP 5910, sound only" --> R
+    Q -- "mouse moves in, sound out" --- G
 ```
 
-**Fix 2, the sound**
+| In the diagram | Means |
+|---|---|
+| Solid arrow | A TCP connection, opened by the side the arrow starts from. The answer (picture, sound) comes back over the same connection |
+| Dotted arrow | `audio_web.py` starts that program, once for each listener that is playing, and exchanges the sound with it through pipes |
+| Plain line | Inside QEMU: the display passes pointer moves to the emulated mouse and receives what the emulated sound card plays |
 
-```mermaid
-flowchart LR
-    B["Browser"] -- "port 8610" --> W["audio_web.py"]
-    W -- "starts, one per listener" --> A["qemu_vnc_audio.py"]
-    A -- "port 5910" --> D["QEMU VNC display<br/>(through the relay, when the relay runs)"]
-    D --- G(["Guest with a sound card"])
-```
-
-For the Background button, `audio_web.py` also starts `lame` to turn the sound into an MP3 stream. The sound reader asks
-for port 5910: that is the relay when both fixes are in use, and QEMU itself when the sound fix is used alone (see Quick
-start).
+- **From another device,** the two connections on the left go through an SSH tunnel or an HTTPS proxy you trust (see Quick
+  start and Safety); nothing here listens on a network address.
+- **Pointer fix alone:** only the viewer, the relay and QEMU.
+- **Sound fix alone:** no relay. QEMU's display is `:10`, so QEMU itself listens on 5910 and the sound reader connects to it.
+- A sound reader counts as one of the relay's viewers (`SMOOTH_MAX`). It never sends pointer or key messages.
 
 ## Do you need this?
 
