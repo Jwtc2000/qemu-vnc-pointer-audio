@@ -182,6 +182,25 @@ not told about (`RETRO_HOSTS`), which stops a web page elsewhere in your browser
 - Displays with a VNC password, and viewers that connect straight to QEMU, get no help from the relay.
 - Pointer and key messages are delivered in order but a little late (35 ms per step of a long move).
 
+## How this was built
+
+This started with a thrift store find: the *Clueless* CD-ROM game from 1997. I wanted to see whether I could play a
+Windows 95 CD-ROM on my phone.
+
+Getting it to run was the easy part: Windows 95 in a QEMU virtual machine and a VNC app for the picture. Playing it was
+not. Taps landed in the wrong place, with two cursors drifting apart, and there was no sound. I did not find a ready
+fix that fitted, so I used an AI assistant to tailor one.
+
+- **The pointer.** Sending the guest's pointer across the screen in one step and reading back where it landed showed
+  the cause: a move is cut off at 127 pixels, and moves sent too close together are lost.
+- **The sound.** I listened on the phone and reported what I heard. Each report was checked against recordings taken
+  at the source, and each had a different cause. `CHANGELOG.md` keeps that history, including the fixes that were wrong.
+
+The code was written with Claude, credited in the commits. My part was the problem, the testing on the real thing and
+the decisions: what to build, what to keep off the network, and when a fix was not good enough. Before release the
+repository went through an independent review, which found bugs that playing the game had not shown; those fixes and
+their tests are in the history too.
+
 ## Licence
 
 MIT, see `LICENSE`. The story of how each part came to be is in `CHANGELOG.md`.
