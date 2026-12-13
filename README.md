@@ -7,6 +7,7 @@
   <img alt="Python packages needed: none" src="https://img.shields.io/badge/python%20packages-none-00B3A4?labelColor=111111">
   <img alt="Tested on: Windows 95" src="https://img.shields.io/badge/tested%20on-Windows%2095-FF4FA3?labelColor=111111">
   <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-7A3FF2?labelColor=111111">
+  <a href="../../actions/workflows/tests.yml"><img alt="Tests" src="../../actions/workflows/tests.yml/badge.svg?branch=main"></a>
 </p>
 
 <p align="center">
@@ -93,7 +94,8 @@ flowchart LR
 
 ## You need
 
-- Python 3 on the machine that runs QEMU (written and tested on 3.13). Nothing to install: keep the three scripts in one folder.
+- Python 3.8 or newer on the machine that runs QEMU. Nothing to install: keep the three scripts in one folder. (The
+  tests run on Python 3.8, 3.11, 3.13 and 3.15; the real guest was only ever used with 3.13.)
 - QEMU with the `audiodev=` option on `-vnc` (added in 2019, around QEMU 4.2; the exact release was not checked. Tested
   on QEMU 11 only).
 - For the Background button of the sound page: the `lame` program (`apt install lame` or your system's equivalent).
@@ -270,6 +272,9 @@ The pretend guest (`tests/fake_vnc.py`) has a relative mouse that moves at most 
 effect measured on the real guest. It does not lose moves that follow each other too quickly. So the tests check that
 the scripts do what they are meant to; whether that fixes a real guest is what `tools/measure_pointer.py` measures
 ([docs/measurements.md](docs/measurements.md)).
+
+The same tests run on GitHub for every push and pull request, on Python 3.8, 3.11, 3.13 and 3.15
+(`.github/workflows/tests.yml`).
 
 ## Safety
 
