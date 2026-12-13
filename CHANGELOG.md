@@ -62,6 +62,8 @@ in memory.
 
 **Measured afterwards:** `tools/measure_pointer.py` added, with its readings in `measurements/`. 30 fixed moves: 6 on
 target straight to QEMU, 30 through the relay; and the same moves at three step sizes and four gaps (table in the README).
+Taps and drags measured too, from the marks they leave in a paint program: without the relay every tap became a short
+drag (0 of 30 clean), with it 30 of 30; drags 7 of 30 without, 29 of 30 with.
 
 **Also:** tests added (`tests/`, no QEMU needed), limits added to the example service files, README corrected where it
 was wrong or said more than had been tested.

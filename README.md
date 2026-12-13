@@ -180,6 +180,22 @@ Windows 95 at 640x480, QEMU 11 in software emulation, pointer speed at its slowe
 Without the relay the 6 moves that landed were the 6 short ones. In all 24 longer moves each axis moved exactly as far
 as asked up to 127 pixels and no further (asked -439, +102: moved -127, +102).
 
+**Taps and drags.** With `--mode tap` and `--mode drag` the script presses the left button inside a paint program in
+the guest and reads the pencil marks back, which shows where the button really went down and came up. A tap is sent the
+way a touch viewer sends it: one event with the button down at the target, away from where the pointer was, then one
+with it up. 30 of each, same guest:
+
+| | Straight to QEMU | Through the relay |
+|---|---|---|
+| Taps that left a dot at the target | 0 of 30 | 30 of 30 |
+| Drags that began and ended where asked (within 1 px) | 7 of 30 | 29 of 30 |
+
+Without the relay every tap drew a line instead of a dot: the guest took the button as down from where the pointer was
+and dragged towards the target, stopping after 127 pixels. Even a tap 24 pixels away became a 24-pixel drag. So a tap
+without the relay is not only misplaced, it is a short drag from the wrong place. Drags began in the right place and
+ended up to 301 pixels short. Through the relay the one drag that missed ended 2 pixels short of its target, which may
+be the paint program not drawing the last pixels of the stroke: that reading cannot tell the two apart.
+
 The same 30 moves, split into steps by the script itself and sent straight to QEMU, to see where it stops working
 (moves on target out of 30):
 
@@ -203,10 +219,16 @@ What this shows, and what it does not:
 python3 tools/measure_pointer.py --port 5911                          # straight to QEMU
 python3 tools/measure_pointer.py --port 5910                          # through the relay
 python3 tools/measure_pointer.py --port 5911 --step 110 --gap 0.015   # try another step and gap
+python3 tools/measure_pointer.py --port 5910 --mode tap  --area 90,70,590,330    # presses the button: see below
+python3 tools/measure_pointer.py --port 5910 --mode drag --area 90,70,590,330
 ```
 
-It needs a guest that shows the standard arrow pointer, and nobody else using the guest meanwhile. A move it cannot read
-with certainty is reported as unread and left out (none in the runs above).
+The plain mode needs a guest that shows the standard arrow pointer, and nobody else using the guest meanwhile. A move it
+cannot read with certainty is reported as unread and left out (none in the runs above).
+
+The tap and drag modes press the left button, so read the notes at the top of the script first. They need a paint
+program open in front in the guest (Paint on Windows 95: pencil tool, black on white), `--area` set to a rectangle of
+the screen well inside its white canvas, and the canvas cleared between runs. Every press happens inside that rectangle.
 
 ### The relay's settings
 
@@ -257,7 +279,7 @@ the guest plays it; there is no volume setting on purpose (see `CHANGELOG.md`).
 
 | Guest | QEMU | Viewer | Pointer | Sound |
 |---|---|---|---|---|
-| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | 30 of 30 scripted moves on target through the relay, 6 of 30 without (see Measurements); taps and drags with a button held are covered by the tests, not yet scripted on the guest; "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
+| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | through the relay 30 of 30 scripted moves, 30 of 30 taps and 29 of 30 drags on target; without it 6, 0 and 7 (see Measurements); "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
 issue with the "Tested on" template, whether it worked or not, and if you can, the summary lines of

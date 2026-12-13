@@ -3,15 +3,26 @@
 
 Connects to a VNC display without a password (QEMU's own, or vnc_pointer_relay.py in front of it), sends a fixed list
 of pointer moves and reads the picture back over the same connection to find the guest's arrow. Prints one line per
-move and a summary. It sends pointer moves only: no button and no key is ever pressed.
+move and a summary. By default it sends pointer moves only: no button and no key is ever pressed.
 
   measure_pointer.py --port 5911                           one VNC event per move, straight to QEMU (the baseline)
   measure_pointer.py --port 5910                           the same moves through the relay
   measure_pointer.py --port 5911 --step 110 --gap 0.035    split each move here, to try other steps and gaps
+  measure_pointer.py --port 5910 --mode tap  --area 90,70,590,330     taps (see below: this one presses the button)
+  measure_pointer.py --port 5910 --mode drag --area 90,70,590,330     drags with the left button held
 
 How a move is measured: the guest pointer is first pushed into the top left corner in slow small steps and walked to
 the start point. Its real place A is read from the picture. Then the move to the target is sent, and the landing place
 L is read once it has stopped changing. The error is L - (A + target - start), per axis, in pixels.
+
+Taps and drags (--mode tap, --mode drag) press the left button, so they need somewhere harmless that shows where the
+button went down: a paint program in the guest, with a tool that draws thin black marks on white (a pencil), its window
+in front, and --area set to a rectangle of the screen that lies well inside its white canvas. Every press happens inside
+that rectangle. A tap is sent the way a touch viewer sends it: one event with the button down at the target, far from
+where the pointer was, and one with it up. A drag is a press at the start, one event at the target with the button held,
+and a release. The mark is read from the picture: a dot for a tap, a line for a drag, and its position is compared with
+where the press and the release were asked for. Before each one the right button is clicked once in the middle of the
+area (it draws white on white) so that a button the guest still believes held is let go.
 
 Needs: a guest that draws the standard arrow pointer (black outline, white inside) into the picture, guest pointer
 acceleration off, and nothing else moving the pointer meanwhile. A move whose start or landing cannot be read with
@@ -48,8 +59,32 @@ class Vnc:
             b += d
         return bytes(b)
 
-    def ptr(self, x, y):
-        self.s.sendall(struct.pack(">BBHH", 5, 0, x, y))
+    def ptr(self, x, y, mask=0):
+        self.s.sendall(struct.pack(">BBHH", 5, mask, x, y))
+
+    def dark(self):
+        """The current picture as one big number: one byte per pixel, 1 where the pixel is black."""
+        self.frame()
+        table = bytes(1 if v < 40 else 0 for v in range(256)); k = None
+        for c in range(3):
+            a = int.from_bytes(bytes(self.fb[c::4]).translate(table), "big")
+            k = a if k is None else k & a
+        return k
+
+    def marks(self, before, after, area):
+        """Pixels inside area that are black in after and were not in before."""
+        new = (after & ~before).to_bytes(self.w * self.h, "big"); out = []
+        x1, y1, x2, y2 = area
+        for y in range(y1, y2 + 1):
+            row = new[y * self.w + x1:y * self.w + x2 + 1]; i = row.find(b"\1")
+            while i >= 0:
+                out.append((x1 + i, y)); i = row.find(b"\1", i + 1)
+        return out
+
+    def home(self, cur):
+        """Push the guest pointer into the top left corner, slowly, from wherever both sides think it is."""
+        far = (self.w - 1, self.h - 1)
+        self.glide(cur, far, WALK_STEP, WALK_GAP); self.glide(far, (0, 0), WALK_STEP, WALK_GAP)
 
     def frame(self):
         """Ask for the whole picture and wait for it."""
@@ -99,15 +134,18 @@ class Vnc:
             prev = p
         return None
 
-    def glide(self, a, b, step, gap):
+    def glide(self, a, b, step, gap, mask=0):
         n = max(abs(b[0] - a[0]), abs(b[1] - a[1]), 1); k = 1 if step <= 0 else -(-n // step)
         for i in range(1, k + 1):
-            self.ptr(a[0] + (b[0] - a[0]) * i // k, a[1] + (b[1] - a[1]) * i // k)
+            self.ptr(a[0] + (b[0] - a[0]) * i // k, a[1] + (b[1] - a[1]) * i // k, mask)
             if i < k or step > 0: time.sleep(gap)
 
 
-def moves(w, h, count):
+def moves(w, h, count, area=None):
     """A fixed list of (start, target) pairs: the same on every run, spread over the screen, small and large moves."""
+    if area:
+        return [((area[0] - 20 + s[0], area[1] - 20 + s[1]), (area[0] - 20 + t[0], area[1] - 20 + t[1]))
+                for s, t in moves(area[2] - area[0] + 50, area[3] - area[1] + 60, count)]
     state = 20261213
     def rnd(lo, hi):
         nonlocal state
@@ -120,6 +158,60 @@ def moves(w, h, count):
     return out
 
 
+HOLD = 0.1                              # seconds a button is held before the next event
+
+
+def buttons(v, a):
+    """Taps or drags inside a.area, read back from the marks they leave in a paint program."""
+    area = a.area; mid = ((area[0] + area[2]) // 2, (area[1] + area[3]) // 2)
+    print("label\tmode\tnumber\tstart_x\tstart_y\ttarget_x\ttarget_y\tdistance\tmark_pixels\tpress_x\tpress_y\trelease_x\trelease_y"
+          "\tpress_error\trelease_error")
+    res = []; nomark = 0
+    v.ptr(v.w - 1, v.h - 1); time.sleep(WALK_GAP); cur = (v.w - 1, v.h - 1)
+    v.glide(cur, (0, 0), WALK_STEP, WALK_GAP); cur = (0, 0)
+    def letgo():
+        nonlocal cur
+        v.glide(cur, mid, WALK_STEP, WALK_GAP); cur = mid
+        v.ptr(mid[0], mid[1], 4); time.sleep(HOLD); v.ptr(mid[0], mid[1], 0); time.sleep(HOLD)
+    for i, (s, t) in enumerate(moves(v.w, v.h, a.count, area), 1):
+        letgo(); v.home(cur); cur = (0, 0); time.sleep(0.3)
+        before = v.dark()
+        v.glide(cur, s, WALK_STEP, WALK_GAP); cur = s; time.sleep(0.2)
+        if a.mode == "tap":
+            if a.step > 0: v.glide(s, t, a.step, a.gap)
+            v.ptr(t[0], t[1], 1); time.sleep(HOLD); v.ptr(t[0], t[1], 0)
+        else:
+            v.ptr(s[0], s[1], 1); time.sleep(HOLD)
+            v.glide(s, t, a.step, a.gap, 1); time.sleep(HOLD if a.step <= 0 else 0)
+            v.ptr(t[0], t[1], 0)
+        cur = t; time.sleep(1.0)                 # time for a relay in between to finish delivering
+        v.home(cur); cur = (0, 0); time.sleep(0.4)
+        m = v.marks(before, v.dark(), area)
+        dist = max(abs(t[0] - s[0]), abs(t[1] - s[1])); far = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1]))
+        row = "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d" % (a.label, a.mode, i, s[0], s[1], t[0], t[1], dist, len(m))
+        if not m:
+            nomark += 1; print(row + "\tnone\tnone\tnone\tnone\t\t")
+        elif a.mode == "tap":
+            p = min(m, key=lambda q: far(q, t)); wide = max(far(q, p) for q in m)
+            res.append((far(p, t), 0 if wide <= 2 else wide, dist))
+            print(row + "\t%d\t%d\t\t\t%d\t%s" % (p[0], p[1], far(p, t), "" if wide <= 2 else "mark is %d wide" % wide))
+        else:
+            p = min(m, key=lambda q: far(q, s)); r = min(m, key=lambda q: far(q, t))
+            res.append((far(p, s), far(r, t), dist))
+            print(row + "\t%d\t%d\t%d\t%d\t%d\t%d" % (p[0], p[1], r[0], r[1], far(p, s), far(r, t)))
+        sys.stdout.flush()
+    letgo(); v.home(cur)
+    n = len(res)
+    if a.mode == "tap":
+        ok = sum(1 for e, wide, _ in res if e <= 1 and not wide)
+        print("# taps: %d of %d left a dot within 1 pixel of the target. No mark at all: %d. Smeared into a line: %d. Largest error %d pixels."
+              % (ok, a.count, nomark, sum(1 for _, wide, _ in res if wide), max([e for e, _, _ in res] or [0])))
+    else:
+        ok = sum(1 for e, f, _ in res if e <= 1 and f <= 1)
+        print("# drags: %d of %d began and ended within 1 pixel of where asked. No mark at all: %d. Largest error at the press %d, at the release %d pixels."
+              % (ok, a.count, nomark, max([e for e, _, _ in res] or [0]), max([f for _, f, _ in res] or [0])))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Measure where a guest's pointer lands when a VNC client moves it.")
     ap.add_argument("--port", type=int, required=True, help="VNC port on 127.0.0.1 (QEMU's display, or the relay)")
@@ -127,9 +219,18 @@ def main():
     ap.add_argument("--gap", type=float, default=0.035, help="seconds between those steps")
     ap.add_argument("--count", type=int, default=30, help="number of moves")
     ap.add_argument("--label", default="", help="text for the first column")
+    ap.add_argument("--mode", choices=("move", "tap", "drag"), default="move", help="tap and drag press the left button: read the notes first")
+    ap.add_argument("--area", help="x1,y1,x2,y2: for tap and drag, a rectangle well inside the white canvas of a paint program")
     a = ap.parse_args()
     v = Vnc(a.port)
-    print("# screen %dx%d, port %d, step %d, gap %g, %d moves" % (v.w, v.h, a.port, a.step, a.gap, a.count))
+    print("# screen %dx%d, port %d, mode %s, step %d, gap %g, %d moves" % (v.w, v.h, a.port, a.mode, a.step, a.gap, a.count))
+    if a.mode != "move":
+        try:
+            a.area = tuple(int(n) for n in a.area.split(","))
+            assert len(a.area) == 4 and 0 <= a.area[0] < a.area[2] - 80 < v.w and 0 <= a.area[1] < a.area[3] - 80 < v.h
+        except (AttributeError, ValueError, AssertionError):
+            sys.exit("--mode %s needs --area x1,y1,x2,y2 inside the canvas of a paint program in the guest" % a.mode)
+        return buttons(v, a)
     print("label\tmove\tstart_x\tstart_y\ttarget_x\ttarget_y\tdistance\tfound_start_x\tfound_start_y\tlanded_x\tlanded_y\terror_x\terror_y")
     errs = []; unread = 0
     for i, (s, t) in enumerate(moves(v.w, v.h, a.count), 1):
