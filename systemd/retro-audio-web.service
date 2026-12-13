@@ -1,0 +1,24 @@
+[Unit]
+Description=Sound of a QEMU guest as a loopback-only web page
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/qemu-vnc-pointer-audio/audio_web.py
+Environment=RETRO_WEB_PORT=8610 RETRO_VNC_PORT=5910 RETRO_GAIN=1
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
