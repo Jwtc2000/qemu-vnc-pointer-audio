@@ -1,12 +1,17 @@
-# qemu-vnc-pointer-audio
+# qemu-vnc-pointer-audio: two fixes for old guests in QEMU over VNC
 
-**Does this look familiar?**
+- **Fix 1: the pointer.** The VNC cursor and the guest's cursor drift apart, and taps land in the wrong place.
+- **Fix 2: the sound.** Your VNC viewer plays no sound from the guest.
 
-- You use an old guest (Windows 95, 3.1, DOS, NT 4) in QEMU or Proxmox through VNC, and **the VNC cursor and the guest's
-  cursor do not line up**: two pointers that drift apart, clicks that land in the wrong place, worst from a phone or tablet.
-- **There is no sound** in your VNC viewer, or you want the guest's sound on a phone while a viewer app shows the picture.
+Both are for old guest systems (Windows 95, Windows 3.1, DOS, NT 4) run in QEMU or Proxmox and used through a VNC viewer,
+above all from a phone or tablet. The two fixes are independent: use either one alone, or both together.
 
-These are three small Python scripts (standard library only) that fix both. Everything listens on the loopback address only.
+| Problem you see | Fix | Script |
+|---|---|---|
+| Two pointers that do not line up; clicks and taps land short | Pointer relay | `vnc_pointer_relay.py` |
+| No sound in the viewer, or you want the sound on a phone while a viewer app shows the picture | Sound reader and sound page | `qemu_vnc_audio.py`, `audio_web.py` |
+
+Three small Python scripts, standard library only. Everything listens on the loopback address only.
 
 | Script | What it does |
 |---|---|
@@ -22,6 +27,9 @@ These are three small Python scripts (standard library only) that fix both. Ever
 - **Sound:** only if your viewer does not play QEMU's VNC audio. Most do not; phone and tablet viewers in particular.
 
 ## Quick start
+
+Steps 1 and 5 are for both fixes. Steps 2 and 3 are the pointer fix; step 4 is the sound fix. For the sound fix alone, skip
+step 2, use display `:10` in step 1 and connect your viewer to 5910 as before.
 
 1. **QEMU:** give the guest a second VNC display on the loopback address, with the sound device attached to it.
 
