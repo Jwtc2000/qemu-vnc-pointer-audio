@@ -9,7 +9,7 @@ display for the audio only and can send no keys or mouse events). Nothing is rea
   /mp3    the same as an MP3 stream (needs the lame program)
   /ok     the word ok
 
-Environment: RETRO_WEB_PORT (default 8610), RETRO_GAIN (default 6: the game is quiet), RETRO_MAX (listeners, default 3).
+Environment: RETRO_WEB_PORT (default 8610), RETRO_GAIN (default 6: the most quiet sound is made louder; loud sound is left alone), RETRO_MAX (listeners, default 3).
 """
 import array, os, subprocess, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -78,17 +78,27 @@ el.onended=()=>{state.textContent="The sound stream ended. Press play to reconne
 """.encode()
 
 
-def louder(chunk, carry):
-    """Multiply 16-bit samples by GAIN with clipping. Returns (bytes out, bytes carried to the next call)."""
-    data = carry + chunk
-    n = len(data) & ~1
-    a = array.array("h"); a.frombytes(data[:n])
-    if sys.byteorder != "little": a.byteswap()
-    if GAIN != 1:
-        g = GAIN
-        a = array.array("h", [32767 if v * g > 32767 else -32768 if v * g < -32768 else v * g for v in a])
-    if sys.byteorder != "little": a.byteswap()
-    return a.tobytes(), data[n:]
+class Louder:
+    """Make quiet sound louder without ever clipping: up to GAIN times, turned down at once when the sound gets loud and
+    back up slowly (about 4 s) when it is quiet again. One per listener."""
+    CEIL = 28000
+
+    def __init__(self):
+        self.g = float(GAIN); self.carry = b""
+
+    def __call__(self, chunk):
+        data = self.carry + chunk
+        n = len(data) & ~1
+        self.carry = data[n:]
+        a = array.array("h"); a.frombytes(data[:n])
+        if not a: return b""
+        if sys.byteorder != "little": a.byteswap()
+        peak = max(max(a), -min(a), 1)
+        self.g = min(float(GAIN), self.CEIL / peak, self.g * 1.01)
+        g = self.g
+        if g != 1.0: a = array.array("h", [int(v * g) for v in a])
+        if sys.byteorder != "little": a.byteswap()
+        return a.tobytes()
 
 
 class H(BaseHTTPRequestHandler):
@@ -137,12 +147,11 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.write(b); self.wfile.flush()
             else:
                 self.head(200, "application/octet-stream")
-                carry = b""
+                louder = Louder()
                 while True:
                     b = os.read(relay.stdout.fileno(), 4096)
                     if not b: break
-                    out, carry = louder(b, carry)
-                    self.wfile.write(out); self.wfile.flush()
+                    self.wfile.write(louder(b)); self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
@@ -153,13 +162,24 @@ class H(BaseHTTPRequestHandler):
 
     @staticmethod
     def pump(relay, enc):
-        carry = b""
+        """Feed the encoder at exactly the speed of a clock. The VM's sound runs a little behind real time (it stops for a
+        moment now and then and does not catch up), which would slowly empty the player's cushion: the missing time is
+        filled with silence. If it ever runs ahead by more than half a second, pieces are left out."""
+        import time
+        RATE = 176400; louder = Louder(); sent = 0; t0 = None
         try:
             while True:
                 b = os.read(relay.stdout.fileno(), 4096)
                 if not b: break
-                out, carry = louder(b, carry)
-                enc.stdin.write(out)
+                now = time.monotonic()
+                if t0 is None: t0 = now - len(b) / RATE
+                due = (now - t0) * RATE
+                if sent > due + RATE // 2: continue
+                if due - sent > RATE * 0.06:
+                    pad = int(due - sent) & ~3
+                    enc.stdin.write(bytes(pad)); sent += pad
+                out = louder(b)
+                enc.stdin.write(out); sent += len(out)
         except OSError:
             pass
         finally:
