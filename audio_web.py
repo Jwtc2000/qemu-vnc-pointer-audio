@@ -17,10 +17,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("RETRO_WEB_PORT", "8610"))
 GAIN = int(os.environ.get("RETRO_GAIN", "6"))
 MAX = int(os.environ.get("RETRO_MAX", "3"))
+PREFILL = float(os.environ.get("RETRO_PREFILL", "2"))   # seconds of silence at the start of the MP3 stream
 RELAY = [sys.executable, os.environ.get("RETRO_RELAY", os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu_vnc_audio.py")),
          "--port", os.environ.get("RETRO_VNC_PORT", "5910"), "--wait"]
-LAME = ["/usr/bin/lame", "--quiet", "-r", "-s", "44.1", "--bitwidth", "16", "--signed", "--little-endian", "-m", "j",
-        "--cbr", "-b", "128", "--nores", "-q", "7", "--flush", "-", "-"]
+LAME = ["/usr/bin/lame", "--quiet", "-r", "-s", "44.1", "--bitwidth", "16", "--signed", "--little-endian", "-m", "m", "-a",
+        "--cbr", "-b", "96", "--nores", "-q", "7", "--flush", "-", "-"]
 slots = threading.BoundedSemaphore(MAX)
 
 PAGE = r"""<!doctype html>
@@ -125,6 +126,9 @@ class H(BaseHTTPRequestHandler):
         try:
             if mp3:
                 enc = subprocess.Popen(LAME, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+                # a head start of silence, sent at once, so the player has a cushion before the live sound (which arrives
+                # exactly as fast as it plays) follows
+                enc.stdin.write(bytes(int(44100 * PREFILL) * 4))
                 threading.Thread(target=self.pump, args=(relay, enc), daemon=True).start()
                 self.head(200, "audio/mpeg")
                 while True:
