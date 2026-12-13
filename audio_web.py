@@ -9,13 +9,13 @@ display for the audio only and can send no keys or mouse events). Nothing is rea
   /mp3    the same as an MP3 stream (needs the lame program)
   /ok     the word ok
 
-Environment: RETRO_WEB_PORT (default 8610), RETRO_GAIN (default 6: the most quiet sound is made louder; loud sound is left alone), RETRO_MAX (listeners, default 3).
+Environment: RETRO_WEB_PORT (default 8610), RETRO_GAIN (default 1 = untouched; above 1 quiet passages are made louder, which changes the level audibly), RETRO_MAX (listeners, default 3).
 """
 import array, os, subprocess, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("RETRO_WEB_PORT", "8610"))
-GAIN = int(os.environ.get("RETRO_GAIN", "6"))
+GAIN = int(os.environ.get("RETRO_GAIN", "1"))
 MAX = int(os.environ.get("RETRO_MAX", "3"))
 PREFILL = float(os.environ.get("RETRO_PREFILL", "2"))   # seconds of silence at the start of the MP3 stream
 RELAY = [sys.executable, os.environ.get("RETRO_RELAY", os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu_vnc_audio.py")),
@@ -87,6 +87,7 @@ class Louder:
         self.g = float(GAIN); self.carry = b""
 
     def __call__(self, chunk):
+        if GAIN == 1: return chunk          # the default: the game's own mix, untouched
         data = self.carry + chunk
         n = len(data) & ~1
         self.carry = data[n:]
