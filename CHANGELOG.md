@@ -5,9 +5,10 @@ is a step that was tried on that guest; the commits up to the first README repla
 
 ## Pointer
 
-- **Cause found by measurement.** A pointer move sent as one VNC event moved the guest pointer at most 127 pixels per
+- **Pattern found by measurement.** A pointer move sent as one VNC event moved the guest pointer at most 127 pixels per
   axis; events sent with no pause lost everything after the first. Steps of 60 pixels 5 ms apart lost one step now and
-  then.
+  then. Where the movement is lost was not determined: QEMU's source shows it sending the rest of a large move in further
+  packets, so the loss is after that (see README).
 - **Relay added.** Moves are re-sent as steps of at most 110 pixels, 35 ms apart, rapid moves merged, the guest pointer
   pushed into the top left corner once per connection. Scripted jumps across a 640x480 screen and fast bursts of small
   moves all landed on the target; by hand from a touch viewer the pointer was "much better".

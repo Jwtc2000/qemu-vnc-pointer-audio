@@ -145,12 +145,20 @@ built-in web console, is not helped by the relay.
 A guest without a tablet driver gets QEMU's relative PS/2 mouse. QEMU turns each pointer position from the viewer into
 "moved by dx, dy". Measured on QEMU 11 in software emulation (TCG) with a Windows 95 guest (640x480):
 
-- One move is cut off at 127 pixels per axis. A jump of +463, -293 moved the guest pointer +127, -127.
-- A move that follows another with no pause is lost. Steps of 60 pixels sent 5 ms apart mostly arrive, with one lost
-  now and then; steps of up to 110 pixels sent 35 ms apart all arrived in our tests.
-- Pointer acceleration in the guest adds its own error.
+- One move took effect for at most 127 pixels per axis. A jump of +463, -293 moved the guest pointer +127, -127.
+- A move that followed another with no pause was lost. Steps of 60 pixels sent 5 ms apart mostly arrived, with one lost
+  now and then. Steps of up to 110 pixels sent 35 ms apart all arrived: 24 jumps out of 24 with a first version of the
+  relay, then 8 jumps and one burst of 150 small moves with the current one. Those are small numbers, from one guest.
 
-A mouse held in the hand rarely trips this. A tap on a touch screen is one large jump, and it trips it every time.
+What was measured is the effect, not where the movement is lost. QEMU's PS/2 mouse code
+([`hw/input/ps2.c`](https://gitlab.com/qemu-project/qemu/-/blob/master/hw/input/ps2.c), current source, read but not
+traced on the running guest) limits one mouse packet to 127 per axis, keeps the rest and sends it in further packets
+straight away. So QEMU does not throw the rest of a large move away; on this guest only the first packet of such a run
+took effect. Whether the rest is lost in the emulated keyboard controller or in the guest's mouse driver was not
+determined. Both observations above fit that one explanation, which has not been tested either.
+
+A tap on a touch screen is one large jump, so it shows the problem every time. Keep the guest's own pointer acceleration
+off as well (Quick start, step 5): the relay assumes one pixel of movement sent is one pixel moved.
 
 `vnc_pointer_relay.py` passes the VNC connection through untouched except for pointer messages, which it re-sends as
 steps of at most 110 pixels, 35 ms apart. Moves that arrive faster are merged; a button press or release is never merged
@@ -169,10 +177,13 @@ else it stops interpreting, passes the rest of that connection through unchanged
 
 The page from `audio_web.py` has two buttons:
 
-- **Low delay** plays raw audio through the browser's Web Audio interface, about 0.1 s behind. Phone browsers tend to
-  silence it when the page is not in front.
-- **Background** is an ordinary MP3 stream, about 3 s behind, that keeps playing behind other apps. On a phone: start it,
-  then switch to the viewer app.
+- **Low delay** plays raw audio through the browser's Web Audio interface. The page aims to play 0.12 s behind what it
+  receives. Phone browsers tend to silence it when the page is not in front.
+- **Background** is an ordinary MP3 stream that keeps playing behind other apps. It starts with a 3 s cushion of silence,
+  so it is at least 3 s behind. On a phone: start it, then switch to the viewer app.
+
+Those delays are the page's own settings. Measured on the machine that runs QEMU, the page added under 10 ms to the raw
+stream and 2.98 s to the MP3 stream. The delay at the listener's ear (network, browser, the device's audio) was not measured.
 
 Settings (environment): `RETRO_WEB_PORT` (8610), `RETRO_VNC_PORT` (5910), `RETRO_PREFILL` (seconds of cushion, 3),
 `RETRO_MAX` (listeners, 3), `RETRO_HOSTS` (extra names the page answers under, comma separated), `RETRO_LAME` and
@@ -256,7 +267,7 @@ not. Taps landed in the wrong place, with two cursors drifting apart, and there 
 fix that fitted, so I used an AI assistant to tailor one.
 
 - **The pointer.** Sending the guest's pointer across the screen in one step and reading back where it landed showed
-  the cause: a move is cut off at 127 pixels, and moves sent too close together are lost.
+  the pattern: a move takes effect for at most 127 pixels, and moves sent too close together are lost.
 - **The sound.** I listened on the phone and reported what I heard. Each report was checked against recordings taken
   at the source, and each had a different cause. `CHANGELOG.md` keeps that history, including the fixes that were wrong.
 

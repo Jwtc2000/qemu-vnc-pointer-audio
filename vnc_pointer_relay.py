@@ -2,8 +2,9 @@
 """Pointer-smoothing relay in front of a QEMU guest's loopback VNC display.
 
 Why: the guest has an ordinary (relative) PS/2 mouse. QEMU turns each VNC pointer position into "moved by dx, dy". Measured
-on QEMU 11 (software emulation) with a Windows 95 guest: one such move is cut off at 127 pixels, and a move that follows
-another within a few milliseconds is lost altogether. A tap in a phone viewer is one big jump, and a finger drag is many moves
+on QEMU 11 (software emulation) with a Windows 95 guest: one such move takes effect for at most 127 pixels, and a move that
+follows another within a few milliseconds is lost altogether. (QEMU sends the rest of a large move in further packets;
+where those are lost, in the emulated controller or the guest's driver, was not determined.) A tap in a phone viewer is one big jump, and a finger drag is many moves
 in quick succession, so the guest pointer ends up somewhere else ("two pointers drifting apart").
 
 What it does: passes everything through untouched except the viewer's pointer messages, which it re-sends as steps of at
