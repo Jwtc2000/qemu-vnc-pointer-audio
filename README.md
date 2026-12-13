@@ -4,8 +4,8 @@
 
 <p align="center">
   <img alt="Python 3" src="https://img.shields.io/badge/python-3-FFD83D?labelColor=111111">
-  <img alt="Dependencies: none" src="https://img.shields.io/badge/dependencies-none-00B3A4?labelColor=111111">
-  <img alt="Guests: Windows 95, 3.1, DOS" src="https://img.shields.io/badge/guests-Windows%2095%20%C2%B7%203.1%20%C2%B7%20DOS-FF4FA3?labelColor=111111">
+  <img alt="Python packages needed: none" src="https://img.shields.io/badge/python%20packages-none-00B3A4?labelColor=111111">
+  <img alt="Tested on: Windows 95" src="https://img.shields.io/badge/tested%20on-Windows%2095-FF4FA3?labelColor=111111">
   <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-7A3FF2?labelColor=111111">
 </p>
 
@@ -25,14 +25,15 @@
 - **Fix 2: the sound.** Your VNC viewer plays no sound from the guest.
 
 Both are for old guest systems (Windows 95, Windows 3.1, DOS, NT 4) run in QEMU or Proxmox and used through a VNC viewer,
-above all from a phone or tablet. The two fixes are independent: use either one alone, or both together.
+above all from a phone or tablet. So far they have been tested with Windows 95 only (see Tested with). The two fixes are
+independent: use either one alone, or both together.
 
 | Problem you see | Fix | Script |
 |---|---|---|
 | Two pointers that do not line up; clicks and taps land short | Pointer relay | `vnc_pointer_relay.py` |
 | No sound in the viewer, or you want the sound on a phone while a viewer app shows the picture | Sound reader and sound page | `qemu_vnc_audio.py`, `audio_web.py` |
 
-Three small Python scripts, standard library only. Everything listens on the loopback address only.
+Three small Python scripts, standard library only (the MP3 stream also needs the `lame` program). Everything listens on the loopback address only.
 
 | Script | What it does |
 |---|---|
@@ -42,17 +43,31 @@ Three small Python scripts, standard library only. Everything listens on the loo
 
 ## How it fits together
 
+Arrows show who connects to whom, with the default ports. Picture and sound travel back along the same connections.
+Everything is on `127.0.0.1`.
+
+**Fix 1, the pointer**
+
 ```mermaid
 flowchart LR
-    V["VNC viewer<br/>(picture, taps, keys)"] --> R["vnc_pointer_relay.py<br/>127.0.0.1:5910"]
-    R --> Q["QEMU VNC display<br/>127.0.0.1:5911"]
-    B["Browser<br/>(sound)"] --> W["audio_web.py<br/>127.0.0.1:8610"]
-    W --> A["qemu_vnc_audio.py"]
-    A --> R
-    Q --> G(["Old guest<br/>PS/2 mouse, sound card"])
+    V["VNC viewer"] -- "port 5910" --> R["vnc_pointer_relay.py"]
+    R -- "port 5911" --> Q["QEMU VNC display"]
+    Q --- G(["Guest with a PS/2 mouse"])
 ```
 
-The top row is the pointer fix, the bottom row the sound fix. Used alone, the sound reader connects straight to QEMU.
+**Fix 2, the sound**
+
+```mermaid
+flowchart LR
+    B["Browser"] -- "port 8610" --> W["audio_web.py"]
+    W -- "starts, one per listener" --> A["qemu_vnc_audio.py"]
+    A -- "port 5910" --> D["QEMU VNC display<br/>(through the relay, when the relay runs)"]
+    D --- G(["Guest with a sound card"])
+```
+
+For the Background button, `audio_web.py` also starts `lame` to turn the sound into an MP3 stream. The sound reader asks
+for port 5910: that is the relay when both fixes are in use, and QEMU itself when the sound fix is used alone (see Quick
+start).
 
 ## Do you need this?
 
@@ -66,7 +81,8 @@ The top row is the pointer fix, the bottom row the sound fix. Used alone, the so
 ## You need
 
 - Python 3 on the machine that runs QEMU (written and tested on 3.13). Nothing to install: keep the three scripts in one folder.
-- QEMU with the `audiodev=` option on `-vnc` (added around QEMU 4.2, not checked; tested on QEMU 11 only).
+- QEMU with the `audiodev=` option on `-vnc` (added in 2019, around QEMU 4.2; the exact release was not checked. Tested
+  on QEMU 11 only).
 - For the Background button of the sound page: the `lame` program (`apt install lame` or your system's equivalent).
 - `sox` only if you want to try the command-line example under Sound.
 
@@ -166,13 +182,13 @@ the guest plays it; there is no volume setting on purpose (see `CHANGELOG.md`).
 | Page answers "busy" | `RETRO_MAX` listeners are connected already. A listener who left is noticed within a second or two |
 | Page answers "not served under that name" (421) | You reach it through a proxy or another name: add that name, with its port if it has one, to `RETRO_HOSTS` |
 | The two pointers drift again in the middle of a session | The viewer sent something the relay does not know and smoothing was switched off for that connection: the relay's output has a line saying what. Turn off viewer features such as remote resize, and reconnect |
-| Viewer cannot log in through the relay, or no smoothing at all | The display has a VNC password. The relay only smooths displays without one (it passes others through and says so) |
+| No smoothing at all, although the viewer connects through the relay | The display has a VNC password. The relay only smooths displays without one (it passes others through unchanged and says so) |
 
 ## Tested with
 
 | Guest | QEMU | Viewer | Pointer | Sound |
 |---|---|---|---|---|
-| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | scripted jumps and drags land on the target; confirmed better by hand | plays; pause handling checked against recordings only, not yet by ear |
+| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | scripted jumps and fast bursts of moves land on the target; taps and drags with a button held are covered by the tests, not yet scripted on the guest; "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
 issue with the "Tested on" template, whether it worked or not. The step and gap that work may differ on your setup, and
