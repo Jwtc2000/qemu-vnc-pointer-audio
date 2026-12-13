@@ -21,15 +21,25 @@ Three small Python scripts, standard library only. Everything listens on the loo
 
 ## Do you need this?
 
-- **Pointer:** only if the guest uses QEMU's PS/2 mouse. If your guest has a working driver for an absolute pointing
-  device (`-device usb-tablet`; Windows 2000 and later do, Windows 98 often does), use that instead: it has no drift at
-  all. Windows 95, Windows 3.1, DOS and NT 4 have no such driver, and that is who this is for.
+- **Pointer:** only if the guest uses QEMU's PS/2 mouse. A guest with a working driver for an absolute pointing device
+  has no drift at all: Windows 2000 and later have one for QEMU's USB tablet (`-device usb-tablet`), and Windows 98 often
+  does (not tested here). Windows 95, Windows 3.1, DOS and NT 4 ship no such driver. Third-party absolute-pointer drivers
+  exist for some of them; if one works for your guest, use it. This relay is for when none does, or when you would rather
+  not install anything in the guest.
 - **Sound:** only if your viewer does not play QEMU's VNC audio. Most do not; phone and tablet viewers in particular.
+
+## You need
+
+- Python 3 on the machine that runs QEMU (written and tested on 3.13). Nothing to install: keep the three scripts in one folder.
+- QEMU with the `audiodev=` option on `-vnc` (added around QEMU 4.2, not checked; tested on QEMU 11 only).
+- For the Background button of the sound page: the `lame` program (`apt install lame` or your system's equivalent).
+- `sox` only if you want to try the command-line example under Sound.
 
 ## Quick start
 
-Steps 1 and 5 are for both fixes. Steps 2 and 3 are the pointer fix; step 4 is the sound fix. For the sound fix alone, skip
-step 2, use display `:10` in step 1 and connect your viewer to 5910 as before.
+Step 1 is for both fixes. Steps 2 and 5 are the pointer fix, step 4 is the sound fix, and step 3 connects your viewer either
+way. For the sound fix alone, skip steps 2 and 5 and use display `:10` in step 1, so that QEMU itself listens on 5910.
+Each script keeps running in its own terminal (or as a service, see below).
 
 1. **QEMU:** give the guest a second VNC display on the loopback address, with the sound device attached to it.
 
@@ -49,6 +59,10 @@ step 2, use display `:10` in step 1 and connect your viewer to 5910 as before.
 
        python3 audio_web.py          # then open http://127.0.0.1:8610/
 
+   From a phone or another computer the page needs a way in as well: add `-L 8610:127.0.0.1:8610` to the tunnel in step 3,
+   or put an HTTPS reverse proxy you trust in front of it (see Safety). The page only answers under the names
+   `127.0.0.1:8610` and `localhost:8610`; when a proxy asks for it under another name, list that name in `RETRO_HOSTS`.
+
 5. **In the guest:** set the pointer speed to its slowest setting, so the guest adds no acceleration of its own.
 
 ### On Proxmox VE
@@ -57,13 +71,15 @@ The same QEMU options go into the VM's `args`:
 
     qm set <vmid> --args '-audiodev none,id=snd -device sb16,audiodev=snd -vnc 127.0.0.1:11,audiodev=snd'
 
-Stop and start the VM afterwards (a reboot inside the guest is not enough). The built-in web console keeps working but
-does not go through the relay, so it still drifts on large moves.
+Stop and start the VM afterwards (a reboot inside the guest is not enough). Proxmox VE hands out ports 5900 to 5999 for
+its own console sessions, so on a busy host pick other numbers (any free display number and ports work; set
+`SMOOTH_LISTEN`, `SMOOTH_TARGET` and `RETRO_VNC_PORT` to match). A viewer that connects straight to QEMU, such as a
+built-in web console, is not helped by the relay.
 
 ## Why the pointers drift
 
 A guest without a tablet driver gets QEMU's relative PS/2 mouse. QEMU turns each pointer position from the viewer into
-"moved by dx, dy". Measured on QEMU 11 in software emulation (TCG) with a Windows 95 guest:
+"moved by dx, dy". Measured on QEMU 11 in software emulation (TCG) with a Windows 95 guest (640x480):
 
 - One move is cut off at 127 pixels per axis. A jump of +463, -293 moved the guest pointer +127, -127.
 - A move that follows another with no pause is lost. Steps of 60 pixels sent 5 ms apart mostly arrive, with one lost
@@ -73,13 +89,14 @@ A guest without a tablet driver gets QEMU's relative PS/2 mouse. QEMU turns each
 A mouse held in the hand rarely trips this. A tap on a touch screen is one large jump, and it trips it every time.
 
 `vnc_pointer_relay.py` passes the VNC connection through untouched except for pointer messages, which it re-sends as
-steps of at most 110 pixels, 35 ms apart, merging moves that arrive faster. When a viewer first moves the pointer, it
-pushes the guest pointer into the top left corner once, so both sides start from the same place.
+steps of at most 110 pixels, 35 ms apart. Moves that arrive faster are merged; a button press or release is never merged
+and always happens at its own place, and key presses keep their order around it. When a viewer first moves the pointer,
+the relay pushes the guest pointer into the top left corner once, so both sides start from the same place.
 
-Settings (environment): `SMOOTH_LISTEN` (5910), `SMOOTH_TARGET` (5911), `SMOOTH_STEP` (pixels, 110), `SMOOTH_GAP`
-(seconds, 0.035). The relay understands the standard client messages and QEMU's own (extended key events, audio); on a
-message it does not know it stops interpreting and passes the rest through. It expects a display without VNC
-authentication.
+Settings (environment): `SMOOTH_LISTEN` (5910), `SMOOTH_TARGET` (5911), `SMOOTH_STEP` (pixels, 110, at most 127),
+`SMOOTH_GAP` (seconds, 0.035), `SMOOTH_MAX` (viewers at once, 8). The relay understands the standard client messages,
+the common extensions (desktop size, continuous updates, fence) and QEMU's own (extended key events, audio). On anything
+else it stops interpreting, passes the rest of that connection through unchanged and says so on standard error.
 
 ## Sound
 
@@ -93,8 +110,10 @@ The page from `audio_web.py` has two buttons:
 - **Background** is an ordinary MP3 stream, about 3 s behind, that keeps playing behind other apps. On a phone: start it,
   then switch to the viewer app.
 
-Settings (environment): `RETRO_WEB_PORT` (8610), `RETRO_VNC_PORT` (5910), `RETRO_GAIN` (1), `RETRO_PREFILL` (seconds of
-cushion, 3), `RETRO_MAX` (listeners, 3), `RETRO_RELAY` (path of `qemu_vnc_audio.py`).
+Settings (environment): `RETRO_WEB_PORT` (8610), `RETRO_VNC_PORT` (5910), `RETRO_PREFILL` (seconds of cushion, 3),
+`RETRO_MAX` (listeners, 3), `RETRO_HOSTS` (extra names the page answers under, comma separated), `RETRO_LAME` and
+`RETRO_RELAY` (paths of `lame` and `qemu_vnc_audio.py`, if not found by themselves). The sound is passed on exactly as
+the guest plays it; there is no volume setting on purpose (see `CHANGELOG.md`).
 
 ## Troubleshooting
 
@@ -104,17 +123,21 @@ cushion, 3), `RETRO_MAX` (listeners, 3), `RETRO_RELAY` (path of `qemu_vnc_audio.
 | Pointer lands short now and then | The host is busy and moves are still being lost: raise `SMOOTH_GAP` (try 0.05) or lower `SMOOTH_STEP` |
 | Pointer goes to the top left corner when you connect | Intended, once per connection: that is how the relay learns where the guest pointer is |
 | `qemu_vnc_audio.py --stats` hears nothing | QEMU sends no audio while the guest plays nothing. Play a sound in the guest first. Then check that the `-vnc` option carries `audiodev=` |
-| Sound distorts or clicks on loud passages | Leave `RETRO_GAIN` at 1. Old games mix quiet music under full-volume speech; any boost clips or pumps. Turn the device volume up instead |
+| The music is very quiet | Old games mix quiet music under full-volume speech. Turn the device volume up; boosting it in the stream clips or pumps, which is why there is no setting for it |
 | Sound stops when the phone switches apps | Use the **Background** button, not **Low delay** |
 | Sound is seconds behind the picture | Expected in Background mode (the cushion). Low delay mode is close to the picture but needs the page in front |
 | Short silences in the music | The guest pauses its sound while it loads, and the page pays that time back during quiet passages. Each one is logged as `filled N ms` |
-| MP3 stream does not start | `lame` is not installed, or not at `/usr/bin/lame` |
+| Background button says it could not start | `lame` is not installed on the server (the page answers 503 and says so), or set `RETRO_LAME` to where it is |
+| Page answers "busy" | `RETRO_MAX` listeners are connected already. A listener who left is noticed within a second or two |
+| Page answers "not served under that name" (421) | You reach it through a proxy or another name: add that name, with its port if it has one, to `RETRO_HOSTS` |
+| The two pointers drift again in the middle of a session | The viewer sent something the relay does not know and smoothing was switched off for that connection: the relay's output has a line saying what. Turn off viewer features such as remote resize, and reconnect |
+| Viewer cannot log in through the relay, or no smoothing at all | The display has a VNC password. The relay only smooths displays without one (it passes others through and says so) |
 
 ## Tested with
 
 | Guest | QEMU | Viewer | Pointer | Sound |
 |---|---|---|---|---|
-| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11.1, TCG | touch-screen VNC viewer; phone browser | works | recordings match the source; by ear: see `CHANGELOG.md` |
+| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | scripted jumps and drags land on the target; confirmed better by hand | plays; pause handling checked against recordings only, not yet by ear |
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
 issue with the "Tested on" template, whether it worked or not. The step and gap that work may differ on your setup, and
@@ -122,21 +145,42 @@ those numbers help the next person.
 
 ## Running as services
 
-`systemd/` holds two example units that run the scripts as a throw-away user with network access limited to the
-loopback address. Copy the scripts to `/usr/local/lib/qemu-vnc-pointer-audio/` or change the paths.
+`systemd/` holds two example units that run the scripts as a throw-away user with no privileges, a memory and task limit,
+and network access limited to the loopback address:
+
+    install -d /usr/local/lib/qemu-vnc-pointer-audio
+    install -m 644 *.py /usr/local/lib/qemu-vnc-pointer-audio/
+    install -m 644 systemd/*.service /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now retro-pointer-relay retro-audio-web
+
+Change the `Environment=` lines if you use other ports. What the scripts report goes to the journal
+(`journalctl -u retro-pointer-relay -u retro-audio-web`).
+
+## Tests
+
+    python3 -m unittest discover -s tests -v
+
+The tests need no QEMU: a pretend viewer and display for the relay, a stand-in sound source for the page.
 
 ## Safety
 
 None of these scripts has a password or encryption, and the VNC display they expect has none either. They bind to
-`127.0.0.1` on purpose. Reach them from other devices through an SSH tunnel or an HTTPS reverse proxy that you trust and
-that checks who is connecting. Do not change them to listen on a network address.
+`127.0.0.1` on purpose. That address is shared by every user and every program on the machine: anyone with an account
+there can see and control the guest and hear its sound. Use this only on a machine where that is acceptable.
+
+Reach the scripts from other devices through an SSH tunnel or an HTTPS reverse proxy that you trust and that checks who is
+connecting. Do not change them to listen on a network address. The sound page refuses requests made under a name it was
+not told about (`RETRO_HOSTS`), which stops a web page elsewhere in your browser from reading it.
 
 ## Limits
 
-- Tested with one guest on one QEMU version. The numbers above may differ elsewhere.
+- Tested with one guest on one QEMU version, and with pretend viewers in the tests. The numbers above may differ elsewhere.
 - The relay cannot know where the guest pointer really is: it only makes sure every move arrives. If something else
-  moves the guest pointer, reconnect the viewer to line them up again.
-- A viewer that connects straight to QEMU gets no help from the relay.
+  moves the guest pointer, reconnect the viewer to line them up again. Two viewers at once will confuse each other.
+- The push into the corner covers screens up to 1280x1024.
+- Displays with a VNC password, and viewers that connect straight to QEMU, get no help from the relay.
+- Pointer and key messages are delivered in order but a little late (35 ms per step of a long move).
 
 ## Licence
 

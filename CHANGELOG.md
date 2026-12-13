@@ -1,8 +1,7 @@
 # Changelog
 
-The scripts were written and tested against one running guest (Windows 95 in QEMU, used from a phone). Each entry is a
-step that was tried on that guest; the commits up to the first README replay those steps from the working copy, with
-their original times in UTC.
+The scripts were written and tested against one running guest (Windows 95 in QEMU, used from a touch viewer). Each entry
+is a step that was tried on that guest; the commits up to the first README replay those steps from the working copy.
 
 ## Pointer
 
@@ -10,7 +9,8 @@ their original times in UTC.
   axis; events sent with no pause lost everything after the first. Steps of 60 pixels 5 ms apart lost one step now and
   then.
 - **Relay added.** Moves are re-sent as steps of at most 110 pixels, 35 ms apart, rapid moves merged, the guest pointer
-  pushed into the top left corner once per connection. Exact in every test, and confirmed from a touch viewer.
+  pushed into the top left corner once per connection. Scripted jumps across a 640x480 screen and fast bursts of small
+  moves all landed on the target; by hand from a touch viewer the pointer was "much better".
 - **Fixed:** connections to the display stayed open after a viewer left (socket closed without shutdown while another
   thread was reading it).
 
@@ -20,10 +20,44 @@ their original times in UTC.
 2. "Choppy" on the phone: added a cushion of silence at the start of the MP3 stream; mono.
 3. "Distorted, worse over time": loud passages were clipping under the fixed boost, and the guest's sound runs slightly
    behind real time. Boost made automatic; stream fed by the clock, missing time filled with silence.
-4. "Clicks and pops": the automatic boost stepped the level at every loud sound. Boost removed altogether.
+4. "Clicks and pops": the automatic boost stepped the level at every loud sound. Boost switched off (and, after the
+   review below, its code removed).
 5. "Cuts when speech starts between screens": filling every short delay with silence cut into speech. Fill only when
    a full second is missing.
 6. Recorded a minute of play: the guest pauses its sound 0.2 to 1 s while loading and resumes where it stopped. Lost
    time is now paid back only during quiet passages, with a fade.
 
-Open: step 6 has been checked against recordings on the host, not yet by ear on the phone.
+Open: step 6 has been checked against recordings, not yet by ear.
+
+## Review before publication
+
+A review of the whole repository (each finding checked a second time before it was accepted) found faults that the tests
+on the one guest had not shown. Fixed:
+
+**Pointer relay**
+- A button press or release that arrived while moves were waiting was merged with them: a tap followed by a move became
+  a drag, and a press could land in the wrong place. Presses and releases are now never merged and happen at their own
+  place.
+- Every move was sent twice, doubling the delay; picture requests and key presses waited behind the pointer. Moves are
+  sent once, the pointer is paced on its own thread, picture requests pass at once, and keys keep their order around clicks.
+- A display with a VNC password, or a viewer message the relay did not know (remote resize, for example), silently
+  ended the smoothing. The common extension messages are now understood, and the relay says on standard error when it
+  stops interpreting and why.
+- No limit on viewers, no time limit on the greeting, clipboard text buffered whole: now 8 viewers, 15 seconds, 1 MiB.
+
+**Sound page**
+- A listener who left while the guest was silent kept a place for ever; three of them locked the page. The page now
+  checks once a second that the listener is still there.
+- A gap of any length was filled with silence in one piece. Fills are now at most one second, and after five seconds
+  without sound nothing is filled (the guest was silent, not stalled).
+- A long head start (`RETRO_PREFILL`) blocked the MP3 stream before it began; the last piece of a stream was dropped;
+  a missing `lame` gave an empty reply. All fixed; `lame` is found on the search path and its absence is reported.
+- The volume boost code and its setting are gone.
+- The page refuses requests under a name it was not told about and sends headers that stop other pages from framing or
+  reading it.
+
+**Sound reader:** a listener that left was reported as the guest closing the connection; skipped data is no longer held
+in memory.
+
+**Also:** tests added (`tests/`, no QEMU needed), limits added to the example service files, README corrected where it
+was wrong or said more than had been tested.

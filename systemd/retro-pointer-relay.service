@@ -19,6 +19,17 @@ PrivateTmp=yes
 PrivateDevices=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryMax=200M
+TasksMax=64
 
 [Install]
 WantedBy=multi-user.target
