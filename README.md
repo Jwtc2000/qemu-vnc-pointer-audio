@@ -167,8 +167,8 @@ the relay pushes the guest pointer into the top left corner once, so both sides 
 ### Measurements
 
 `tools/measure_pointer.py` sends a fixed list of 30 pointer moves (6 of at most 127 pixels, 24 longer, spread over the
-screen) and reads the picture back over the same VNC connection to find where the guest's arrow really is. It presses no
-button and no key. The readings below are in `measurements/`, one line per move.
+screen) and reads the picture back over the same VNC connection to find where the guest's arrow really is. In this plain
+mode it presses no button and no key. All readings are in `measurements/`, one line per move.
 
 Windows 95 at 640x480, QEMU 11 in software emulation, pointer speed at its slowest, one run of each line:
 
@@ -183,7 +183,8 @@ as asked up to 127 pixels and no further (asked -439, +102: moved -127, +102).
 **Taps and drags.** With `--mode tap` and `--mode drag` the script presses the left button inside a paint program in
 the guest and reads the pencil marks back, which shows where the button really went down and came up. A tap is sent the
 way a touch viewer sends it: one event with the button down at the target, away from where the pointer was, then one
-with it up. 30 of each, same guest:
+with it up. 30 of each on the same guest, with their own list of 30 start and target points inside the paint program's
+canvas (7 of them at most 127 pixels apart):
 
 | | Straight to QEMU | Through the relay |
 |---|---|---|
@@ -196,8 +197,8 @@ without the relay is not only misplaced, it is a short drag from the wrong place
 ended up to 301 pixels short. Through the relay the one drag that missed ended 2 pixels short of its target, which may
 be the paint program not drawing the last pixels of the stroke: that reading cannot tell the two apart.
 
-The same 30 moves, split into steps by the script itself and sent straight to QEMU, to see where it stops working
-(moves on target out of 30):
+**Step and gap.** The 30 plain moves of the first table again, this time split into steps by the script itself and sent
+straight to QEMU, to see where it stops working (moves on target out of 30):
 
 | Step | no gap | 5 ms | 15 ms | 35 ms |
 |---|---|---|---|---|
@@ -207,11 +208,11 @@ The same 30 moves, split into steps by the script itself and sent straight to QE
 
 What this shows, and what it does not:
 
-- The gap matters more than the step size. With no gap almost nothing beyond the first step arrives; at 35 ms everything
-  did, at every step size. The relay's 35 ms is about twice the shortest gap at which nothing was lost here (15 ms, for
+- The gap matters more than the step size. With no gap only the first step arrived, in every one of the 78 moves that
+  needed more than one step; at 35 ms everything did, at every step size. The relay's 35 ms is about twice the shortest gap at which nothing was lost here (15 ms, for
   the two larger steps).
-- Smaller steps are not safer: a move needs more of them, and each one is another chance to lose one. Every error was a
-  whole number of lost steps.
+- Smaller steps are not safer: a move needs more of them, and each one is another chance to lose one. Every error in
+  these runs equals one or more whole steps of that move going missing.
 - Each cell is one run of 30 moves on one guest on one machine. A cell that says 30 means no loss was seen in 30 moves,
   not that none can happen. On a faster or slower machine the gap that works may differ: run the script and see.
 
@@ -262,7 +263,7 @@ the guest plays it; there is no volume setting on purpose (see `CHANGELOG.md`).
 | What you see | What to do |
 |---|---|
 | Pointer still off by a little after every move | Guest pointer speed is not at its slowest setting, or the viewer connects to QEMU directly instead of to the relay |
-| Pointer lands short now and then | The host is busy and moves are still being lost: raise `SMOOTH_GAP` (try 0.05) or lower `SMOOTH_STEP` |
+| Pointer lands short now and then | Steps are still being lost, for example on a busy or slower machine: raise `SMOOTH_GAP` (try 0.05). A smaller `SMOOTH_STEP` did not help in the measurements here |
 | Pointer goes to the top left corner when you connect | Intended, once per connection: that is how the relay learns where the guest pointer is |
 | `qemu_vnc_audio.py --stats` hears nothing | QEMU sends no audio while the guest plays nothing. Play a sound in the guest first. Then check that the `-vnc` option carries `audiodev=` |
 | The music is very quiet | Old games mix quiet music under full-volume speech. Turn the device volume up; boosting it in the stream clips or pumps, which is why there is no setting for it |
