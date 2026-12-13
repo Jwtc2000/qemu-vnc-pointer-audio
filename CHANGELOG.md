@@ -60,5 +60,8 @@ on the one guest had not shown. Fixed:
 **Sound reader:** a listener that left was reported as the guest closing the connection; skipped data is no longer held
 in memory.
 
+**Measured afterwards:** `tools/measure_pointer.py` added, with its readings in `measurements/`. 30 fixed moves: 6 on
+target straight to QEMU, 30 through the relay; and the same moves at three step sizes and four gaps (table in the README).
+
 **Also:** tests added (`tests/`, no QEMU needed), limits added to the example service files, README corrected where it
 was wrong or said more than had been tested.

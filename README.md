@@ -147,8 +147,7 @@ A guest without a tablet driver gets QEMU's relative PS/2 mouse. QEMU turns each
 
 - One move took effect for at most 127 pixels per axis. A jump of +463, -293 moved the guest pointer +127, -127.
 - A move that followed another with no pause was lost. Steps of 60 pixels sent 5 ms apart mostly arrived, with one lost
-  now and then. Steps of up to 110 pixels sent 35 ms apart all arrived: 24 jumps out of 24 with a first version of the
-  relay, then 8 jumps and one burst of 150 small moves with the current one. Those are small numbers, from one guest.
+  now and then. Steps of up to 110 pixels sent 35 ms apart all arrived. The numbers are under Measurements below.
 
 What was measured is the effect, not where the movement is lost. QEMU's PS/2 mouse code
 ([`hw/input/ps2.c`](https://gitlab.com/qemu-project/qemu/-/blob/master/hw/input/ps2.c), current source, read but not
@@ -164,6 +163,52 @@ off as well (Quick start, step 5): the relay assumes one pixel of movement sent 
 steps of at most 110 pixels, 35 ms apart. Moves that arrive faster are merged; a button press or release is never merged
 and always happens at its own place, and key presses keep their order around it. When a viewer first moves the pointer,
 the relay pushes the guest pointer into the top left corner once, so both sides start from the same place.
+
+### Measurements
+
+`tools/measure_pointer.py` sends a fixed list of 30 pointer moves (6 of at most 127 pixels, 24 longer, spread over the
+screen) and reads the picture back over the same VNC connection to find where the guest's arrow really is. It presses no
+button and no key. The readings below are in `measurements/`, one line per move.
+
+Windows 95 at 640x480, QEMU 11 in software emulation, pointer speed at its slowest, one run of each line:
+
+| How the moves were sent | On target | Mean error | Largest error |
+|---|---|---|---|
+| Straight to QEMU, one VNC event per move (no relay) | 6 of 30 | 157 px | 340 px |
+| Through `vnc_pointer_relay.py` (110 px, 35 ms) | 30 of 30 | 0 | 0 |
+
+Without the relay the 6 moves that landed were the 6 short ones. In all 24 longer moves each axis moved exactly as far
+as asked up to 127 pixels and no further (asked -439, +102: moved -127, +102).
+
+The same 30 moves, split into steps by the script itself and sent straight to QEMU, to see where it stops working
+(moves on target out of 30):
+
+| Step | no gap | 5 ms | 15 ms | 35 ms |
+|---|---|---|---|---|
+| 60 px | 1 | 20 | 29 | 30 |
+| 110 px | 5 | 27 | 30 | 30 |
+| 127 px | 6 | 29 | 30 | 30 |
+
+What this shows, and what it does not:
+
+- The gap matters more than the step size. With no gap almost nothing beyond the first step arrives; at 35 ms everything
+  did, at every step size. The relay's 35 ms is about twice the shortest gap at which nothing was lost here (15 ms, for
+  the two larger steps).
+- Smaller steps are not safer: a move needs more of them, and each one is another chance to lose one. Every error was a
+  whole number of lost steps.
+- Each cell is one run of 30 moves on one guest on one machine. A cell that says 30 means no loss was seen in 30 moves,
+  not that none can happen. On a faster or slower machine the gap that works may differ: run the script and see.
+
+```sh
+python3 tools/measure_pointer.py --port 5911                          # straight to QEMU
+python3 tools/measure_pointer.py --port 5910                          # through the relay
+python3 tools/measure_pointer.py --port 5911 --step 110 --gap 0.015   # try another step and gap
+```
+
+It needs a guest that shows the standard arrow pointer, and nobody else using the guest meanwhile. A move it cannot read
+with certainty is reported as unread and left out (none in the runs above).
+
+### The relay's settings
 
 Settings (environment): `SMOOTH_LISTEN` (5910), `SMOOTH_TARGET` (5911), `SMOOTH_STEP` (pixels, 110, at most 127),
 `SMOOTH_GAP` (seconds, 0.035), `SMOOTH_MAX` (viewers at once, 8). The relay understands the standard client messages,
@@ -212,10 +257,11 @@ the guest plays it; there is no volume setting on purpose (see `CHANGELOG.md`).
 
 | Guest | QEMU | Viewer | Pointer | Sound |
 |---|---|---|---|---|
-| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | scripted jumps and fast bursts of moves land on the target; taps and drags with a button held are covered by the tests, not yet scripted on the guest; "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
+| Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | 30 of 30 scripted moves on target through the relay, 6 of 30 without (see Measurements); taps and drags with a button held are covered by the tests, not yet scripted on the guest; "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
-issue with the "Tested on" template, whether it worked or not. The step and gap that work may differ on your setup, and
+issue with the "Tested on" template, whether it worked or not, and if you can, the summary lines of
+`tools/measure_pointer.py` with and without the relay. The step and gap that work may differ on your setup, and
 those numbers help the next person.
 
 ## Running as services
@@ -236,7 +282,8 @@ Change the `Environment=` lines if you use other ports. What the scripts report 
 
     python3 -m unittest discover -s tests -v
 
-The tests need no QEMU: a pretend viewer and display for the relay, a stand-in sound source for the page.
+The tests need no QEMU: a pretend viewer and display for the relay, a stand-in sound source for the page. They check
+that the scripts do what they are meant to; whether that fixes a real guest is what `tools/measure_pointer.py` measures.
 
 ## Safety
 
