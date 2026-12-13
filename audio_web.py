@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("RETRO_WEB_PORT", "8610"))
 GAIN = int(os.environ.get("RETRO_GAIN", "1"))
 MAX = int(os.environ.get("RETRO_MAX", "3"))
-PREFILL = float(os.environ.get("RETRO_PREFILL", "2.5"))   # seconds of silence at the start of the MP3 stream
+PREFILL = float(os.environ.get("RETRO_PREFILL", "3"))   # seconds of silence at the start of the MP3 stream
 RELAY = [sys.executable, os.environ.get("RETRO_RELAY", os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu_vnc_audio.py")),
          "--port", os.environ.get("RETRO_VNC_PORT", "5910"), "--wait"]
 LAME = ["/usr/bin/lame", "--quiet", "-r", "-s", "44.1", "--bitwidth", "16", "--signed", "--little-endian", "-m", "m", "-a",
@@ -163,28 +163,48 @@ class H(BaseHTTPRequestHandler):
 
     @staticmethod
     def pump(relay, enc):
-        """Feed the encoder at exactly the speed of a clock. The VM's sound runs a little behind real time (it stops for a
-        moment now and then and does not always catch up), which would slowly empty the player's cushion: once a whole
-        second is missing it is filled with silence. If it ever runs ahead by more than half a second, pieces are left out."""
+        """Feed the encoder. Measured: while the VM loads the next screen its sound stops for 0.2 to 1 s and then
+        goes on where it stopped (nothing is lost, it is late for good): about 1.6 s in a minute of play. Sent as it comes,
+        that empties the player's cushion; filled at once, it cuts a hole into speech. So the missing time is paid back
+        with silence only while nothing loud is playing (background music level), faded out and in, and speech is left whole.
+        Only when more than FORCE seconds are missing is it filled regardless."""
         import time
-        RATE = 176400; louder = Louder(); sent = 0; t0 = None
+        RATE = 176400; QUIET = 3000; FORCE = 2.0
+        louder = Louder(); sent = 0; t0 = None; held = b""; quiet_run = 0
+
+        def peak(buf):
+            a = array.array("h"); a.frombytes(buf[:len(buf) & ~1])
+            if sys.byteorder != "little": a.byteswap()
+            return max(max(a), -min(a)) if a else 0
+
+        def fade(buf, up):
+            a = array.array("h"); a.frombytes(buf[:len(buf) & ~3])
+            if sys.byteorder != "little": a.byteswap()
+            n = len(a) // 2
+            for i in range(n):
+                k = (i if up else n - 1 - i) / n
+                a[2 * i] = int(a[2 * i] * k); a[2 * i + 1] = int(a[2 * i + 1] * k)
+            if sys.byteorder != "little": a.byteswap()
+            return a.tobytes()
+
         try:
             while True:
                 b = os.read(relay.stdout.fileno(), 4096)
                 if not b: break
+                b = louder(b)
                 now = time.monotonic()
                 if t0 is None: t0 = now - len(b) / RATE
-                due = (now - t0) * RATE
-                if sent > due + RATE // 2: continue
-                # Late is not lost: while the VM is busy (loading the next screen) its sound comes late and then catches up,
-                # so a short delay must NOT be filled (that put a hole into speech). Only a deficit that threatens the
-                # player's cushion is filled: from 1 s at a quiet moment, from 1.6 s whatever is playing.
-                behind = due - sent
-                if behind > RATE * 1.6 or (behind > RATE and set(b[1::2]) <= {0, 255}):
-                    pad = int(behind - RATE * 0.2) & ~3
-                    enc.stdin.write(bytes(pad)); sent += pad
-                out = louder(b)
-                enc.stdin.write(out); sent += len(out)
+                behind = (now - t0) * RATE - sent - len(held)
+                quiet_run = quiet_run + 1 if peak(b) < QUIET else 0
+                if held and len(held) % 4 == 0 and len(b) % 4 == 0 and (
+                        behind > RATE * FORCE or (behind > RATE * 0.25 and quiet_run >= 12)):
+                    pad = int(behind - RATE * 0.05) & ~3
+                    sys.stderr.write("filled %d ms (level %d)\n" % (pad * 1000 // RATE, peak(b)))
+                    enc.stdin.write(fade(held, False) + bytes(pad)); sent += len(held) + pad
+                    held = fade(b, True); quiet_run = 0
+                    continue
+                if held: enc.stdin.write(held); sent += len(held)
+                held = b
         except OSError:
             pass
         finally:
