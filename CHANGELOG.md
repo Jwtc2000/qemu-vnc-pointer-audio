@@ -61,9 +61,32 @@ on the one guest had not shown. Fixed:
 in memory.
 
 **Measured afterwards:** `tools/measure_pointer.py` added, with its readings in `measurements/`. 30 fixed moves: 6 on
-target straight to QEMU, 30 through the relay; and the same moves at three step sizes and four gaps (table in the README).
+target straight to QEMU, 30 through the relay; and the same moves at three step sizes and four gaps (table in
+`docs/measurements.md`).
 Taps and drags measured too, from the marks they leave in a paint program: without the relay every tap became a short
 drag (0 of 30 clean), with it 30 of 30; drags 7 of 30 without, 29 of 30 with.
 
 **Also:** tests added (`tests/`, no QEMU needed), limits added to the example service files, README corrected where it
 was wrong or said more than had been tested.
+
+## Made readable
+
+The scripts did the right thing but were hard to read: several statements to a line, one-letter names, few
+descriptions. They were rewritten for reading, with no change in what they do:
+
+- One statement per line, lines of at most 100 characters, names that say what a thing is, a description on every
+  function, type hints, and names in place of bare protocol numbers. `tests/test_style.py` keeps it that way.
+- Checked against the versions before: the measurement script sends the same bytes with the same pauses in every mode
+  (compared against a pretend guest) and gave the same readings on the real guest, row for row, for the first 10 moves
+  with and without the relay; the sound page's pacing gave the same output for the same input; the web page it serves
+  differs only in layout (line breaks, spacing, three optional semicolons) and comments.
+- Three things do differ. The sound reader's messages say "the guest" where they said "the VM". The measurement script
+  refuses an `--area` that reaches past the edge of the screen (it accepted one up to 79 pixels too far), and closes its
+  connection when it is done.
+
+**Tests:** 42, up from 23. New: a pretend guest with the 127-pixel limit (`tests/fake_vnc.py`); the measurement script
+against it, alone and through the relay; the sound reader against a known sound. They run on GitHub for every push and
+pull request (`.github/workflows/tests.yml`).
+
+**Documentation:** the method, the full tables and the limits of the measurements moved from the README to
+`docs/measurements.md`; the README keeps one summary table.
