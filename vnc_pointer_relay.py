@@ -112,7 +112,9 @@ def serve(c):
     try: Viewer(c, q).run()
     except (EOFError, OSError, struct.error): pass
     finally:
-        for s in (c, q):
+        for s in (c, q):                # shutdown first: close alone leaves the other thread's recv, and the connection, alive
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
             try: s.close()
             except OSError: pass
 
