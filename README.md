@@ -1,3 +1,24 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="qemu-vnc-pointer-audio: two fixes for old guests in QEMU over VNC" width="100%">
+</p>
+
+<p align="center">
+  <img alt="Python 3" src="https://img.shields.io/badge/python-3-FFD83D?labelColor=111111">
+  <img alt="Dependencies: none" src="https://img.shields.io/badge/dependencies-none-00B3A4?labelColor=111111">
+  <img alt="Guests: Windows 95, 3.1, DOS" src="https://img.shields.io/badge/guests-Windows%2095%20%C2%B7%203.1%20%C2%B7%20DOS-FF4FA3?labelColor=111111">
+  <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-7A3FF2?labelColor=111111">
+</p>
+
+<p align="center">
+  <a href="#do-you-need-this">Do you need this?</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#why-the-pointers-drift">Why the pointers drift</a> ·
+  <a href="#sound">Sound</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#how-this-was-built">How this was built</a>
+</p>
+
 # qemu-vnc-pointer-audio: two fixes for old guests in QEMU over VNC
 
 - **Fix 1: the pointer.** The VNC cursor and the guest's cursor drift apart, and taps land in the wrong place.
@@ -18,6 +39,20 @@ Three small Python scripts, standard library only. Everything listens on the loo
 | `vnc_pointer_relay.py` | Sits between the viewer and QEMU's VNC display and re-sends pointer moves in small, paced steps, so every move arrives and the two pointers stay together |
 | `qemu_vnc_audio.py` | Reads only the sound from a QEMU VNC display (QEMU's audio extension) and writes raw audio to standard output |
 | `audio_web.py` | Serves that sound as a web page: a low-delay player, and an MP3 stream that keeps playing while another app is in front |
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    V["VNC viewer<br/>(picture, taps, keys)"] --> R["vnc_pointer_relay.py<br/>127.0.0.1:5910"]
+    R --> Q["QEMU VNC display<br/>127.0.0.1:5911"]
+    B["Browser<br/>(sound)"] --> W["audio_web.py<br/>127.0.0.1:8610"]
+    W --> A["qemu_vnc_audio.py"]
+    A --> R
+    Q --> G(["Old guest<br/>PS/2 mouse, sound card"])
+```
+
+The top row is the pointer fix, the bottom row the sound fix. Used alone, the sound reader connects straight to QEMU.
 
 ## Do you need this?
 
@@ -204,3 +239,7 @@ their tests are in the history too.
 ## Licence
 
 MIT, see `LICENSE`. The story of how each part came to be is in `CHANGELOG.md`.
+
+---
+
+<p align="center"><sub>Built for one 1997 CD-ROM. Should work for the rest of the decade too.</sub></p>

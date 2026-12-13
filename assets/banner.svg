@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="t d">
+  <title id="t">qemu-vnc-pointer-audio</title>
+  <desc id="d">Two fixes for old guests in QEMU over VNC: pointer drift and missing sound. A grey 1990s-style program window on yellow plaid.</desc>
+  <defs>
+    <pattern id="plaid" width="80" height="80" patternUnits="userSpaceOnUse">
+      <rect width="80" height="80" fill="#FFD83D"/>
+      <rect x="0" y="0" width="80" height="26" fill="#000" opacity="0.13"/>
+      <rect x="0" y="0" width="26" height="80" fill="#000" opacity="0.13"/>
+      <rect x="0" y="50" width="80" height="3" fill="#FFF" opacity="0.65"/>
+      <rect x="50" y="0" width="3" height="80" fill="#FFF" opacity="0.65"/>
+      <rect x="0" y="60" width="80" height="2" fill="#000" opacity="0.55"/>
+      <rect x="60" y="0" width="2" height="80" fill="#000" opacity="0.55"/>
+    </pattern>
+    <path id="arrow" d="M0 0 L0 17 L4 13 L7 20 L10 19 L7 12 L12 12 Z"/>
+  </defs>
+  <rect width="1280" height="320" fill="url(#plaid)"/>
+
+  <!-- loose shapes -->
+  <polyline points="60,250 85,225 110,250 135,225 160,250 185,225" fill="none" stroke="#FF4FA3" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="130" cy="95" r="34" fill="#00B3A4" stroke="#111" stroke-width="4"/>
+  <polygon points="1130,60 1200,80 1150,130" fill="#7A3FF2" stroke="#111" stroke-width="4" stroke-linejoin="round"/>
+  <polyline points="1090,255 1115,230 1140,255 1165,230 1190,255 1215,230" fill="none" stroke="#00B3A4" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+
+  <!-- window with a hard shadow -->
+  <rect x="252" y="62" width="800" height="216" fill="#111"/>
+  <rect x="240" y="50" width="800" height="216" fill="#C0C0C0"/>
+  <path d="M240 266 V50 H1040" fill="none" stroke="#FFFFFF" stroke-width="3"/>
+  <path d="M240 266 H1040 V50" fill="none" stroke="#404040" stroke-width="3"/>
+  <rect x="246" y="56" width="788" height="30" fill="#000080"/>
+  <text x="258" y="77" font-family="Verdana, Geneva, Tahoma, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF">Two fixes for old guests</text>
+  <g stroke="#404040" stroke-width="1.5" fill="#C0C0C0">
+    <rect x="958" y="60" width="22" height="22"/><rect x="982" y="60" width="22" height="22"/><rect x="1008" y="60" width="22" height="22"/>
+  </g>
+  <g stroke="#111" stroke-width="2.5" fill="none">
+    <path d="M964 77 H974"/><rect x="987.5" y="65.5" width="11" height="11"/><path d="M1014 66 L1024 76 M1024 66 L1014 76"/>
+  </g>
+
+  <text x="640" y="150" text-anchor="middle" font-family="'Courier New', Courier, monospace" font-size="46" font-weight="bold" fill="#111">qemu-vnc-pointer-audio</text>
+  <text x="640" y="186" text-anchor="middle" font-family="Verdana, Geneva, Tahoma, sans-serif" font-size="19" fill="#222">Windows 95, 3.1 and DOS in QEMU over VNC</text>
+
+  <!-- two buttons -->
+  <g font-family="Verdana, Geneva, Tahoma, sans-serif" font-size="17" font-weight="bold" fill="#111" text-anchor="middle">
+    <rect x="370" y="208" width="250" height="40" fill="#C0C0C0"/>
+    <path d="M370 248 V208 H620" fill="none" stroke="#FFFFFF" stroke-width="3"/><path d="M370 248 H620 V208" fill="none" stroke="#404040" stroke-width="3"/>
+    <text x="495" y="234">1. Pointer drift</text>
+    <rect x="660" y="208" width="250" height="40" fill="#C0C0C0"/>
+    <path d="M660 248 V208 H910" fill="none" stroke="#FFFFFF" stroke-width="3"/><path d="M660 248 H910 V208" fill="none" stroke="#404040" stroke-width="3"/>
+    <text x="785" y="234">2. No sound</text>
+  </g>
+
+  <!-- the two pointers that will not line up -->
+  <use href="#arrow" transform="translate(1068 150) scale(3.2)" fill="none" stroke="#111" stroke-width="0.9" stroke-dasharray="2 1.4"/>
+  <use href="#arrow" transform="translate(1100 178) scale(3.2)" fill="#FFFFFF" stroke="#111" stroke-width="0.9" stroke-linejoin="round"/>
+</svg>
