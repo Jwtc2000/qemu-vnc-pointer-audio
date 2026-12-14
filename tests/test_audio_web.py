@@ -259,8 +259,9 @@ class PacerTests(unittest.TestCase):
         now += 3.0
         before = self.pacer.sent
         out = b""
-        # The sound has to stay late for a moment (SETTLE) first.
-        while not self.lines:
+        # The sound has to stay late for a moment (SETTLE) first. Should the silence never
+        # come, the loop ends too, and the test fails on the next line.
+        while not self.lines and now < 1 + 3.0 + 0.3:
             now += CHUNK / RATE
             out = self.pacer.feed(LOUD, now)
         self.assertLess(now, 1 + 3.0 + 0.3)
