@@ -3,6 +3,10 @@
 What `tools/measure_pointer.py` measured on one guest, how it measured it, and what the numbers do and do not show.
 The short version is in the [README](../README.md#why-the-pointers-drift).
 
+**In short.** Sent straight to QEMU, a pointer move longer than 127 pixels stopped after 127, and a tap turned into a
+short drag. Through the relay, 30 of 30 moves, 30 of 30 taps and 29 of 30 drags did what was asked. For steps of up to
+127 pixels, what decided whether a move arrived was the pause between its steps, not their size.
+
 - [Set-up](#set-up)
 - [Method](#method)
 - [Results](#results): [plain moves](#plain-moves), [taps and drags](#taps-and-drags), [step and gap](#step-and-gap)
@@ -16,6 +20,7 @@ The short version is in the [README](../README.md#why-the-pointers-drift).
 |---|---|
 | Guest | Windows 95, 640x480 in 256 colours, PS/2 mouse, pointer speed at its slowest setting |
 | QEMU | 11, software emulation (TCG) |
+| Relay | `vnc_pointer_relay.py` with its default settings: steps of at most 110 pixels, 35 ms apart |
 | Date | 13 December 2026 |
 | Runs | one of each line in the tables below, 30 moves each |
 | Readings | [`measurements/`](../measurements/), one line per move |
@@ -32,11 +37,12 @@ distances.
 
 **One plain move.**
 
-1. The guest pointer is pushed into the top left corner in slow, small steps (40 pixels, 80 ms apart) and walked to the
-   start point the same way.
-2. Its real place is read from the picture. The script looks for the standard arrow (black outline, white inside, the
-   ten rows below its tip) and accepts a reading only when exactly one such shape is in the picture and two readings in
-   a row agree.
+1. The guest pointer is pushed into the top left corner: one jump towards the far corner, then a whole screen back in
+   slow, small steps (40 pixels, 80 ms apart). That ends in the corner wherever the pointer was before. From there it is
+   walked to the start point in the same small steps.
+2. Its real place is read from the picture. The script looks for the standard arrow (black outline, white inside, its
+   first ten rows from the tip down) and accepts a reading only when exactly one such shape is in the picture and two
+   readings in a row agree.
 3. The move to the target is sent: as one VNC event, or split into steps with `--step` and `--gap`.
 4. The landing place is read the same way, once it has stopped changing.
 
@@ -91,7 +97,7 @@ as asked up to 127 pixels and no further (asked -439, +102: moved -127, +102).
 Without the relay every tap drew a line instead of a dot: the guest took the button as down from where the pointer was
 and dragged towards the target, stopping after 127 pixels. Even a tap 24 pixels away became a 24-pixel drag. So a tap
 without the relay is not only misplaced, it is a short drag from the wrong place. Drags began in the right place and
-ended up to 301 pixels short.
+stopped short of the target, by as much as 301 pixels.
 
 Through the relay the one drag that missed ended 2 pixels short of its target. That may be the paint program not
 drawing the last pixels of the stroke: this reading cannot tell the two apart.
@@ -99,7 +105,8 @@ drawing the last pixels of the stroke: this reading cannot tell the two apart.
 ### Step and gap
 
 The 30 plain moves again, this time split into steps by the script itself and sent straight to QEMU, to see where it
-stops working. Moves on target out of 30:
+stops working. The step is the furthest one event moves the pointer; the gap is the pause between events. Moves on
+target out of 30:
 
 | Step | no gap | 5 ms | 15 ms | 35 ms |
 |---|---|---|---|---|
@@ -110,7 +117,8 @@ stops working. Moves on target out of 30:
 ## What this shows, and what it does not
 
 - **The gap matters more than the step size.** With no gap only the first step arrived, in every one of the 78 moves
-  that needed more than one step. At 35 ms everything arrived, at every step size. The relay's 35 ms is about twice the
+  that needed more than one step. With 60-pixel steps 5 ms apart, 10 of the 30 moves came up exactly one step short (10
+  steps lost of 153 sent). At 35 ms everything arrived, at every step size. The relay's 35 ms is about twice the
   shortest gap at which nothing was lost here (15 ms, for the two larger steps).
 - **Smaller steps are not safer.** A move needs more of them, and each one is another chance to lose one. Every error in
   these runs equals one or more whole steps of that move going missing.
