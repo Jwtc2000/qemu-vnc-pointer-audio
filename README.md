@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="#words-used-here">Words used here</a> ·
   <a href="#do-you-need-this">Do you need this?</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-the-pointers-drift">Why the pointers drift</a> ·
@@ -26,6 +27,12 @@
 - **Fix 1: the pointer.** The VNC cursor and the guest's cursor drift apart, and taps land in the wrong place.
 - **Fix 2: the sound.** Your VNC viewer plays no sound from the guest.
 
+**In plain words.** QEMU is a free program that imitates a whole computer, so that an old system such as Windows 95
+(the *guest*) can run on a modern machine. VNC lets you see that guest's screen and work its mouse and keyboard from
+somewhere else, for example from an app on a phone (the *viewer*). Do that with an old guest and two things go wrong:
+the pointer you move and the pointer the guest draws drift apart, and with many viewers you hear nothing. This
+repository has a fix for each. The terms are explained under [Words used here](#words-used-here).
+
 Both are for old guest systems (Windows 95, Windows 3.1, DOS, NT 4) run in QEMU or Proxmox and used through a VNC viewer,
 above all from a phone or tablet. So far they have been tested with Windows 95 only (see Tested with). The two fixes are
 independent: use either one alone, or both together.
@@ -39,13 +46,33 @@ independent: use either one alone, or both together.
 Three Python scripts, standard library only (the MP3 stream also needs the `lame` program). Nothing listens on a
 network address: the relay and the sound page bind to `127.0.0.1`.
 
-| Word used here | Meaning |
+## Words used here
+
+From the basics to the technical ones, in the order they come up.
+
+| Word | What it means here |
 |---|---|
-| Guest | The old system that runs inside QEMU |
-| Viewer | The VNC app that shows the guest's screen and sends your pointer and keys |
-| Display `:11` | QEMU numbers its VNC displays. Display N listens on TCP port 5900 + N, so `:11` is port 5911 |
-| Loopback address | `127.0.0.1`: reachable only from programs on the same machine |
-| Relative mouse | Reports "moved by this much", like the PS/2 mouse here. An absolute device, such as a tablet, reports "is at this place" and cannot drift |
+| QEMU | A free program that imitates a whole computer in software, so that another system can run inside it ([qemu.org](https://www.qemu.org/)) |
+| Virtual machine (VM) | The imitated computer |
+| Guest | The system that runs inside the virtual machine: here an old one, such as Windows 95 |
+| Host | The real machine that runs QEMU |
+| Proxmox VE | A system for running virtual machines on a server. It uses QEMU underneath |
+| VNC | A standard way to see a computer's screen and work its mouse and keyboard over a network connection. QEMU can offer the guest's screen this way |
+| Viewer | The VNC app you use: it shows the guest's screen and sends your pointer moves and key presses |
+| Port | A numbered door on a machine. One program listens at it, and others connect to it. "TCP 5910" in the diagram means port 5910 |
+| VNC display, `:11` | QEMU numbers the screens it offers over VNC. Display N answers on port 5900 + N, so `:11` is port 5911 |
+| Loopback address | `127.0.0.1`, also called localhost: an address that only programs on the same machine can reach |
+| SSH tunnel | A way to reach such a port from another device, through an encrypted SSH login to the host |
+| HTTPS reverse proxy | A web server placed in front of the sound page that adds encryption and decides who gets in |
+| PS/2 mouse, relative mouse | The kind of mouse old systems expect. It only reports "moved by this much", never where the pointer is |
+| USB tablet, absolute pointer | A pointing device that reports "the pointer is at this place". Newer guests can use QEMU's, and then nothing drifts |
+| Step and gap | The relay sends a long pointer move as several short ones. The step is how far each one goes, the gap is the pause between them |
+| Tap, drag | A tap is a press and release in one place. A drag is a move with the button held down |
+| Software emulation (TCG) | QEMU translating the guest processor's instructions in software. Slower than KVM, where the host's processor runs them directly |
+| `audiodev` | QEMU's name for a sound output. With `audiodev=` on a VNC display, QEMU sends the guest's sound to programs that connect there and ask for it |
+| Raw audio, MP3, `lame` | Raw audio is sound as plain numbers, uncompressed. MP3 is the same sound compressed, and `lame` is the program that compresses it |
+| Environment variable | A named setting handed to a program when it starts, for example `SMOOTH_GAP=0.05 python3 vnc_pointer_relay.py` |
+| systemd service | On Linux, a way to keep a program running in the background and start it when the machine starts |
 
 ## How it fits together
 

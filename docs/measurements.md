@@ -1,7 +1,8 @@
 # Measurements
 
 What `tools/measure_pointer.py` measured on one guest, how it measured it, and what the numbers do and do not show.
-The short version is in the [README](../README.md#why-the-pointers-drift).
+The short version is in the [README](../README.md#why-the-pointers-drift), and the terms are explained there under
+[Words used here](../README.md#words-used-here).
 
 **In short.** Sent straight to QEMU, a pointer move longer than 127 pixels stopped after 127, and a tap turned into a
 short drag. Through the relay, 30 of 30 moves, 30 of 30 taps and 29 of 30 drags did what was asked. For steps of up to
