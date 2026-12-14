@@ -83,6 +83,8 @@ DOT = 2
 GRID = 20
 FAR = 100
 SETTLE = 60.0
+# No pointer picture is wider or higher than this many pixels.
+POINTER_SIZE = 32
 # For each value a colour channel can have: 1 if it counts as black, or as white.
 IS_DARK = bytes(1 if value < 40 else 0 for value in range(256))
 IS_LIGHT = bytes(1 if value > 215 else 0 for value in range(256))
@@ -529,16 +531,19 @@ def measure_buttons(vnc: Vnc, args: argparse.Namespace) -> None:
         )
 
 
-def quick_places(area: Area, count: int) -> List[Point]:
+def quick_places(area: Area, count: int, parked: Optional[Point] = None) -> List[Point]:
     """Where the quick taps go: points of a grid inside area, none twice, each far from the last.
 
-    The same list every time, from a small pseudo-random generator with a fixed start.
+    The same list every time, from a small pseudo-random generator with a fixed start. No tap
+    goes where the pointer is parked while the picture is read (parked): the pointer's own
+    picture would cover the dot, and the tap would count as lost.
     """
     left, top, right, bottom = area
     grid = [
         (x, y)
         for y in range(top + GRID // 2, bottom - GRID // 4, GRID)
         for x in range(left + GRID // 2, right - GRID // 4, GRID)
+        if parked is None or max(abs(x - parked[0]), abs(y - parked[1])) >= POINTER_SIZE
     ]
     state = 20261213
     places: List[Point] = []
@@ -577,9 +582,9 @@ def settled_picture(vnc: Vnc) -> int:
 
 def measure_quick_taps(vnc: Vnc, args: argparse.Namespace) -> None:
     """Many taps one after the other inside args.area, then a count of the dots they left."""
-    places = quick_places(args.area, args.count)
     # Somewhere out of the way while the picture is read: near the bottom right corner.
     park = (vnc.width - 20, vnc.height - 40)
+    places = quick_places(args.area, args.count, park)
     print(tab_line("label", "mode", "number", "x", "y", "dot"))
     vnc.pointer(*park)
     pause(0.8)

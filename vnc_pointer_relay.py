@@ -217,14 +217,15 @@ def pipe(source: socket.socket, destination: socket.socket) -> None:
 def unread(port: socket.socket) -> int:
     """How much of what was sent on a Unix socket the other side has not read yet; 0 for none.
 
-    Linux can tell. Where it cannot be asked, the answer is 0: everything counts as read.
+    Linux can tell. Where it cannot be asked, the answer is 0: everything counts as read. So
+    it is for a socket that has been closed (asking one is a ValueError, not an OSError).
     """
     try:
         import fcntl
         import termios
 
         waiting: int = struct.unpack("i", fcntl.ioctl(port, termios.TIOCOUTQ, bytes(4)))[0]
-    except (ImportError, AttributeError, OSError):
+    except (ImportError, AttributeError, OSError, ValueError):
         return 0
     return waiting
 
@@ -312,6 +313,11 @@ class Tablet:
         # How many times in a row that report has been sent.
         self.times = 0
         self.last_sent = 0.0
+        # The viewer whose pointer message the pen followed last.
+        self.holder: object = None
+        # True when that viewer went back to the mouse with a button of the pen pressed. The
+        # button is then let go where the pen is, before the pen is reported anywhere else.
+        self.lapsed = False
         # What the driver has sent that is not a whole command yet.
         self.partial = b""
 
@@ -379,15 +385,20 @@ class Tablet:
             self.deaf = False
             self.pen = None
             self.times = 0
+            self.lapsed = False
             self.partial = b""
 
     def gone(self, port: socket.socket) -> None:
-        """QEMU's connection has ended (the virtual machine stopped, for example)."""
-        try:
-            port.close()
-        except OSError:
-            pass
+        """QEMU's connection has ended (the virtual machine stopped, for example).
+
+        The socket is closed with the lock held, so that a report on its way out at this moment
+        does not find it closed.
+        """
         with self.lock:
+            try:
+                port.close()
+            except OSError:
+                pass
             note("tablet: QEMU's connection ended; pointer moves go to the mouse")
             if self.port is port:
                 self.port = None
@@ -445,6 +456,7 @@ class Tablet:
             self.deaf = False
             self.pen = None
             self.times = 0
+            self.lapsed = False
         elif command == b"SP":
             if self.started:
                 note("tablet: the guest's driver stopped the pen reports")
@@ -483,14 +495,19 @@ class Tablet:
         down = top + (min(max(y, 0), height - 1) + 0.5) * (bottom - top) / height
         return (round(across), round(down))
 
-    def report(self, screen: Tuple[int, int], mask: int, x: int, y: int) -> bool:
-        """Turn one pointer message from a viewer into pen reports for the guest.
+    def report(
+        self, screen: Tuple[int, int], mask: int, x: int, y: int, who: object = None
+    ) -> bool:
+        """Turn one pointer message from a viewer (who) into pen reports for the guest.
 
         A plain move is one report. Where a button changes, the pen is first reported at that
         place with the buttons as they were, and then with the buttons as they are now, each of
         the two twice. The first is needed because the Windows 95 driver takes a press or
         release that comes with a jump at the place the pen had before the jump; the repeats,
         because it may drop any one report (see the class).
+
+        A press from before the mouse took over (see lapse()) is let go first, where the pen
+        was: reported at the new place it would be a drag that nobody made.
 
         Returns False when the guest is not using the tablet, or stopped reading it while this
         was sent. The caller then moves the mouse instead.
@@ -504,6 +521,12 @@ class Tablet:
                 if not self.ready():
                     return False
                 before = self.pen
+                lapsed = self.lapsed
+                self.holder = who
+            if lapsed and before is not None:
+                before = (before[0], before[1], False, False)
+                if not self.send_twice(before):
+                    return False
             held = (before[2], before[3]) if before is not None else (False, False)
             if held != (tip, side):
                 if not self.send_twice((across, down, held[0], held[1])):
@@ -540,8 +563,11 @@ class Tablet:
                 pause = TABLET_POLL if waiting else self.last_sent + self.gap - now
                 if pause <= 0:
                     sent = self.say(pen_report(*pen))
-                    self.times = self.times + 1 if pen == self.pen else 1
-                    self.pen = pen
+                    if sent:
+                        # Only what really went out is remembered as said.
+                        self.times = self.times + 1 if pen == self.pen else 1
+                        self.pen = pen
+                        self.lapsed = self.lapsed and (pen[2] or pen[3])
                     self.last_sent = time.monotonic()
                     return sent
                 if waiting and now >= give_up:
@@ -566,14 +592,30 @@ class Tablet:
                     return
             self.send(pen)
 
-    def release(self) -> None:
-        """Let go of the pen's buttons where the pen is: for a viewer that left holding one."""
+    def release(self, who: object = None) -> None:
+        """Let go of the pen's buttons where the pen is: for a viewer (who) that left holding one.
+
+        Nothing happens if the pen has followed another viewer since: the button is that one's.
+        """
         with self.turn:
             with self.lock:
                 pen = self.pen
-                if pen is None or not (pen[2] or pen[3]) or not self.ready():
+                if pen is None or not (pen[2] or pen[3]) or self.holder is not who:
+                    return
+                if not self.ready():
                     return
             self.send_twice((pen[0], pen[1], False, False))
+
+    def lapse(self, who: object = None) -> None:
+        """A viewer (who) goes back to the mouse: a button it holds on the pen is held no more.
+
+        The guest is not reading the tablet at this moment, so it cannot be told now. report()
+        tells it, before anything else, once the guest uses the tablet again.
+        """
+        with self.lock:
+            pen = self.pen
+            if pen is not None and (pen[2] or pen[3]) and self.holder is who:
+                self.lapsed = True
 
 
 # The pretend tablet, when SMOOTH_TABLET is set; main() creates it.
@@ -698,7 +740,7 @@ class Viewer:
             self.finish()
             if self.tablet is not None and self.by_pen and self.mask & (LEFT_BUTTON | RIGHT_BUTTON):
                 # The viewer left with a button held on the pen: let go of it.
-                self.tablet.release()
+                self.tablet.release(self)
 
     def send_pointer(self, mask: int, x: int, y: int) -> None:
         """Send one pointer message, no sooner than GAP seconds after the one before."""
@@ -743,16 +785,18 @@ class Viewer:
                 # A button is still held on the mouse: let go of it there, where the mouse is.
                 self.send_pointer(0, *self.pos)
                 self.mask = 0
-            if self.tablet.report(self.screen, mask, x, y):
+            if self.tablet.report(self.screen, mask, x, y, self):
                 self.by_pen = True
                 self.mask = mask
                 # The mouse was not moved, so where the guest would put it next is not known.
                 self.homed = False
                 return
         if self.by_pen:
-            # Back to the mouse, which has no button held.
+            # Back to the mouse, which has no button held. One held on the pen is held no more.
             self.by_pen = False
             self.mask = 0
+            if self.tablet is not None:
+                self.tablet.lapse(self)
         if not self.homed:
             # The viewer's first pointer message.
             self.home()

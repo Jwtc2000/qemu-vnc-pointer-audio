@@ -394,6 +394,39 @@ class PointerToTablet(WithTablet):
         self.assertEqual(len(session.mouse_messages()), sent_to_the_mouse)
         self.assertIn("reads its serial port again", self.noted())
 
+    def test_a_press_from_before_the_mouse_took_over_is_let_go_where_it_was(self):
+        guest = self.guest()
+        session = Session(self, self.tablet)
+        session.point(1, MIDDLE)
+        pressed = twice((MIDDLE, HOVER), (MIDDLE, TIP))
+        self.assert_reports(guest, pressed)
+        guest.reading.clear()
+        time.sleep(0.15)
+        # One report of the drag is sent and stays unread; saying it again gives up.
+        session.point(1, ELSEWHERE)
+        self.assertTrue(wait_until(lambda: self.tablet.deaf, 2.0))
+        # The viewer lets go. The mouse is told; the pen cannot be.
+        session.point(0, ELSEWHERE)
+        self.assertEqual(session.mouse_messages()[-1], ("p", 0) + ELSEWHERE)
+        guest.reading.set()
+        self.assert_reports(guest, pressed + [pen(ELSEWHERE, TIP)])
+        # The pen is let go where it was, and only then shown at the next place: no drag there.
+        session.point(0, FAR_CORNER)
+        self.assert_reports(
+            guest,
+            pressed + [pen(ELSEWHERE, TIP)] + twice((ELSEWHERE, HOVER), (FAR_CORNER, HOVER)),
+        )
+
+    def test_a_report_that_could_not_be_sent_is_not_remembered_as_said(self):
+        guest = self.guest()
+        here = pen(MIDDLE, HOVER)
+        with self.tablet.turn:
+            self.assertTrue(self.tablet.send(here))
+            with mock.patch.object(self.tablet, "say", return_value=False):
+                self.assertFalse(self.tablet.send(pen(ELSEWHERE, TIP)))
+        self.assertEqual((self.tablet.pen, self.tablet.times), (here, 1))
+        self.assert_reports(guest, [here])
+
     def test_a_viewer_that_leaves_with_the_button_held_lets_go(self):
         guest = self.guest()
         session = Session(self, self.tablet)
@@ -403,6 +436,20 @@ class PointerToTablet(WithTablet):
         self.assert_reports(
             guest, twice((ELSEWHERE, HOVER), (ELSEWHERE, TIP), (ELSEWHERE, HOVER))
         )
+
+    def test_a_viewer_that_leaves_does_not_let_go_of_another_viewers_button(self):
+        guest = self.guest()
+        first, second = Session(self, self.tablet), Session(self, self.tablet)
+        first.point(1, MIDDLE)
+        self.assert_reports(guest, twice((MIDDLE, HOVER), (MIDDLE, TIP)))
+        second.point(1, ELSEWHERE)
+        both = twice((MIDDLE, HOVER), (MIDDLE, TIP), (ELSEWHERE, TIP))
+        self.assert_reports(guest, both)
+        first.viewer.close()
+        self.assertTrue(wait_until(lambda: first.session.done))
+        self.assert_reports(guest, both)
+        second.viewer.close()
+        self.assert_reports(guest, both + twice((ELSEWHERE, HOVER)))
 
     def test_a_button_held_on_the_mouse_is_let_go_when_the_pen_takes_over(self):
         guest = self.guest(started=False)
@@ -424,6 +471,18 @@ class PointerToTablet(WithTablet):
         self.assert_reports(
             guest, twice((MIDDLE, HOVER), (ELSEWHERE, HOVER), (ELSEWHERE, TIP))
         )
+
+    def test_the_socket_is_closed_with_the_lock_held_when_qemu_leaves(self):
+        port = mock.Mock()
+        port.close.side_effect = lambda: self.assertTrue(self.tablet.lock.locked())
+        self.tablet.gone(port)
+        port.close.assert_called_once_with()
+
+    def test_a_closed_socket_has_nothing_unread(self):
+        one, other = socket.socketpair()
+        other.close()
+        one.close()
+        self.assertEqual(relay.unread(one), 0)
 
     def test_when_qemu_connects_again_the_driver_has_to_ask_again(self):
         guest = self.guest()
