@@ -181,10 +181,10 @@ class Vnc:
 
     def pixels_where(self, table: bytes) -> int:
         """The picture as one big number, a byte per pixel: 1 where all three colours pass."""
-        result = None
+        result = -1  # as a binary number: every bit set
         for channel in range(3):
             passed = int.from_bytes(bytes(self.picture[channel::4]).translate(table), "big")
-            result = passed if result is None else result & passed
+            result &= passed
         return result
 
     def dark(self) -> int:
@@ -264,7 +264,7 @@ def moves(
         state = (1103515245 * state + 12345) % (1 << 31)
         return low + (state >> 8) % (high - low + 1)
 
-    pairs = []
+    pairs: List[Tuple[Point, Point]] = []
     while len(pairs) < count:
         # Away from the edges, so that the whole arrow stays in the picture.
         start = (between(20, width - 30), between(20, height - 40))

@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, List, Optional
+from typing import IO, Callable, List, Optional
 
 PORT = int(os.environ.get("RETRO_WEB_PORT", "8610"))
 MAX = int(os.environ.get("RETRO_MAX", "3"))
@@ -281,7 +281,14 @@ def gone(connection: socket.socket) -> bool:
         return True
 
 
-def samples(sound: bytes, per_group: int) -> array.array:
+def pipe_of(end: Optional[IO[bytes]]) -> IO[bytes]:
+    """One end of a pipe to a program started here; an error if it was started without one."""
+    if end is None:
+        raise ValueError("the program was started without this pipe")
+    return end
+
+
+def samples(sound: bytes, per_group: int) -> array.array[int]:
     """The whole groups of 16-bit samples in a piece of sound, as numbers."""
     values = array.array("h")
     values.frombytes(sound[:len(sound) - len(sound) % (2 * per_group)])
@@ -466,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream(self, as_mp3: bool) -> None:
         """Run the sound reader (and the encoder) and copy the result to the listener."""
-        processes: List[subprocess.Popen] = []
+        processes: List[subprocess.Popen[bytes]] = []
         try:
             reader = subprocess.Popen(
                 RELAY,
@@ -487,10 +494,10 @@ class Handler(BaseHTTPRequestHandler):
                 processes.append(encoder)
                 self.head(200, "audio/mpeg")
                 threading.Thread(target=self.pump, args=(reader, encoder), daemon=True).start()
-                self.copy(encoder.stdout.fileno())
+                self.copy(pipe_of(encoder.stdout).fileno())
             else:
                 self.head(200, "application/octet-stream")
-                self.copy(reader.stdout.fileno())
+                self.copy(pipe_of(reader.stdout).fileno())
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             pass
         except OSError as error:
@@ -507,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         pass
 
-    def pump(self, reader: subprocess.Popen, encoder: subprocess.Popen) -> None:
+    def pump(self, reader: subprocess.Popen[bytes], encoder: subprocess.Popen[bytes]) -> None:
         """Feed the encoder.
 
         First a head start of silence, so that the player has a cushion before the live sound
@@ -515,28 +522,30 @@ class Handler(BaseHTTPRequestHandler):
         back by the Pacer.
         """
         pacer = Pacer(lambda line: self.log_message("%s", line))
+        heard = pipe_of(reader.stdout)
+        to_encoder = pipe_of(encoder.stdin)
         try:
             # In pieces: the encoder's output is being read meanwhile.
             left = int(SAMPLE_RATE * PREFILL) * FRAME
             while left > 0:
                 size = min(left, 65536)
-                encoder.stdin.write(bytes(size))
+                to_encoder.write(bytes(size))
                 left -= size
             while True:
-                chunk = os.read(reader.stdout.fileno(), 4096)
+                chunk = os.read(heard.fileno(), 4096)
                 if not chunk:
                     break
                 out = pacer.feed(chunk, time.monotonic())
                 if out:
-                    encoder.stdin.write(out)
+                    to_encoder.write(out)
             out = pacer.flush()
             if out:
-                encoder.stdin.write(out)
+                to_encoder.write(out)
         except (OSError, ValueError):
             pass
         finally:
             try:
-                encoder.stdin.close()
+                to_encoder.close()
             except (OSError, ValueError):
                 pass
 

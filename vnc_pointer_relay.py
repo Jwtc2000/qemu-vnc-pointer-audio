@@ -452,15 +452,15 @@ def serve(viewer: socket.socket) -> None:
             session.finish()
         # Shut down before closing: close alone leaves the other thread's recv, and with it the
         # connection, alive.
-        for sock in (viewer, display):
-            if sock is None:
+        for opened in (viewer, display):
+            if opened is None:
                 continue
             try:
-                sock.shutdown(socket.SHUT_RDWR)
+                opened.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
             try:
-                sock.close()
+                opened.close()
             except OSError:
                 pass
         slots.release()
