@@ -596,12 +596,15 @@ class Tablet:
         """Let go of the pen's buttons where the pen is: for a viewer (who) that left holding one.
 
         Nothing happens if the pen has followed another viewer since: the button is that one's.
+        If the guest is not reading the tablet now, report() lets go for this viewer later.
         """
         with self.turn:
             with self.lock:
                 pen = self.pen
                 if pen is None or not (pen[2] or pen[3]) or self.holder is not who:
                     return
+                # Stays set until a report without a button has gone out: see send().
+                self.lapsed = True
                 if not self.ready():
                     return
             self.send_twice((pen[0], pen[1], False, False))
@@ -791,6 +794,10 @@ class Viewer:
                 # The mouse was not moved, so where the guest would put it next is not known.
                 self.homed = False
                 return
+            # The guest stopped reading part of the way: the pen may have moved the pointer
+            # already, and may be left with a button pressed.
+            self.homed = False
+            self.tablet.lapse(self)
         if self.by_pen:
             # Back to the mouse, which has no button held. One held on the pen is held no more.
             self.by_pen = False
