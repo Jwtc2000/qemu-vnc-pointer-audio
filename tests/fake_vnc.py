@@ -9,9 +9,16 @@ show_arrow=False, for a guest whose pointer cannot be seen in the picture).
 
 With sound=..., the display plays those bytes to a client that switches QEMU's audio messages on,
 and then hangs up (or, with linger=True, stays connected and silent).
+
+With password=..., the display asks for a VNC password and turns away a client that does not
+know it. It greets a client in the protocol version the client asks for (3.3, 3.7 or 3.8), and
+like a real display it says each part of the greeting only after the client's part before it.
+greet() is the other side of that: a pretend viewer.
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import socket
 import struct
 import threading
@@ -19,10 +26,72 @@ from typing import Optional, Tuple
 
 Point = Tuple[int, int]
 
+# Protocol versions in which the display decides how the client signs in. In later ones it lists
+# what it offers and the client picks.
+DISPLAY_DECIDES = (b"RFB 003.003", b"RFB 003.004", b"RFB 003.005")
+NEWEST = b"RFB 003.008"
+# The two ways of signing in (security types) the pretend display knows.
+NO_PASSWORD = 1
+VNC_PASSWORD = 2
+
 # Rows of the arrow that are drawn, from its tip down: a black outline with white inside.
 ARROW_ROWS = 10
 BLACK = 0
 WHITE = 255
+
+
+class Refused(Exception):
+    """The display turned the pretend viewer away."""
+
+
+def receive(source: socket.socket, count: int) -> bytes:
+    """Read exactly count bytes from a socket."""
+    data = bytearray()
+    while len(data) < count:
+        part = source.recv(count - len(data))
+        if not part:
+            raise EOFError
+        data += part
+    return bytes(data)
+
+
+def answer(challenge: bytes, password: bytes) -> bytes:
+    """What a viewer that knows the password answers to the display's challenge.
+
+    A real display and viewer use DES for this. A relay between them only passes the challenge
+    and the answer on, so for these tests any calculation that both sides can do will serve, and
+    this one is in the standard library.
+    """
+    return hashlib.sha256(password + challenge).digest()[:16]
+
+
+def greet(port: int, version: bytes = NEWEST + b"\n", password: bytes = b"") -> socket.socket:
+    """Connect as a viewer and go through the greeting, each side speaking in its turn.
+
+    Returns the connection once the display has described itself. Raises Refused when the
+    display turns the viewer away, and socket.timeout when either side waits for the other.
+    """
+    viewer = socket.create_connection(("127.0.0.1", port), 5)
+    try:
+        receive(viewer, 12)
+        viewer.sendall(version)
+        if version[:11] in DISPLAY_DECIDES:
+            security = struct.unpack(">I", receive(viewer, 4))[0]
+        else:
+            security = receive(viewer, receive(viewer, 1)[0])[0]
+            viewer.sendall(bytes([security]))
+        if security == VNC_PASSWORD:
+            viewer.sendall(answer(receive(viewer, 16), password))
+        if security == VNC_PASSWORD or version[:11] == NEWEST:
+            if receive(viewer, 4) != bytes(4):
+                raise Refused
+        viewer.sendall(b"\x01")  # the "shared" flag
+        receive(viewer, 20)
+        receive(viewer, struct.unpack(">I", receive(viewer, 4))[0])
+    except BaseException:
+        viewer.close()
+        raise
+    return viewer
 
 
 class FakeDisplay:
@@ -36,6 +105,7 @@ class FakeDisplay:
         sound: Optional[bytes] = None,
         linger: bool = False,
         show_arrow: bool = True,
+        password: Optional[bytes] = None,
     ) -> None:
         """Start listening; self.port is the port to connect to."""
         self.width = width
@@ -44,6 +114,7 @@ class FakeDisplay:
         self.sound = sound
         self.linger = linger
         self.show_arrow = show_arrow
+        self.password = password
         self.closed = False
         # The picture without the arrow: one byte per pixel, 255 white or 0 black.
         self.canvas = bytearray([WHITE]) * (width * height)
@@ -85,33 +156,52 @@ class FakeDisplay:
 
     # ---- One client
 
+    def greet(self, client: socket.socket) -> bool:
+        """The display's side of the greeting. Returns False when the client is turned away."""
+        client.sendall(NEWEST + b"\n")
+        version = receive(client, 12)[:11]
+        security = NO_PASSWORD if self.password is None else VNC_PASSWORD
+        if version in DISPLAY_DECIDES:
+            client.sendall(struct.pack(">I", security))
+        else:
+            client.sendall(bytes([1, security]))  # one security type on offer
+            if receive(client, 1)[0] != security:
+                return self.turn_away(client, version)
+        if self.password is not None:
+            challenge = os.urandom(16)
+            client.sendall(challenge)
+            if receive(client, 16) != answer(challenge, self.password):
+                return self.turn_away(client, version)
+        if self.password is not None or version == NEWEST:
+            client.sendall(bytes(4))  # accepted
+        receive(client, 1)  # the "shared" flag
+        name = b"pretend guest"
+        client.sendall(
+            struct.pack(">HH", self.width, self.height)
+            + bytes(16)
+            + struct.pack(">I", len(name))
+            + name
+        )
+        return True
+
+    def turn_away(self, client: socket.socket, version: bytes) -> bool:
+        """Tell a client that it may not come in, with a reason in the newest version only."""
+        client.sendall(struct.pack(">I", 1))
+        if version == NEWEST:
+            reason = b"that is not the password"
+            client.sendall(struct.pack(">I", len(reason)) + reason)
+        return False
+
     def serve(self, client: socket.socket) -> None:
         """Greet a client and answer its messages until it leaves."""
 
         def read(count: int) -> bytes:
             """Read exactly count bytes from the client."""
-            data = bytearray()
-            while len(data) < count:
-                part = client.recv(count - len(data))
-                if not part:
-                    raise EOFError
-                data += part
-            return bytes(data)
+            return receive(client, count)
 
         try:
-            client.sendall(b"RFB 003.008\n")
-            read(12)
-            client.sendall(b"\x01\x01")  # one security type on offer: "None"
-            read(1)
-            client.sendall(bytes(4))  # accepted
-            read(1)  # the "shared" flag
-            name = b"pretend guest"
-            client.sendall(
-                struct.pack(">HH", self.width, self.height)
-                + bytes(16)
-                + struct.pack(">I", len(name))
-                + name
-            )
+            if not self.greet(client):
+                return
             # The position in this client's previous pointer message.
             previous = None
             while True:
@@ -137,7 +227,7 @@ class FakeDisplay:
                     if operation == 2:  # the sound format
                         read(6)
                     elif operation == 0 and self.sound is not None:  # "start sending"
-                        self.play(client)
+                        self.play(client, self.sound)
                         if not self.linger:
                             return
                 else:
@@ -147,11 +237,11 @@ class FakeDisplay:
         finally:
             client.close()
 
-    def play(self, client: socket.socket) -> None:
+    def play(self, client: socket.socket, sound: bytes) -> None:
         """Send the sound the way QEMU does: a start, the data in pieces, an end."""
         client.sendall(struct.pack(">BBH", 255, 1, 1))
-        for at in range(0, len(self.sound), 4096):
-            piece = self.sound[at:at + 4096]
+        for at in range(0, len(sound), 4096):
+            piece = sound[at:at + 4096]
             client.sendall(struct.pack(">BBHI", 255, 1, 2, len(piece)) + piece)
         client.sendall(struct.pack(">BBH", 255, 1, 0))
 
@@ -161,15 +251,16 @@ class FakeDisplay:
         """Apply one pointer message: move the arrow, and draw if a button is held."""
         with self.lock:
             # A client's first message only tells the display where the client believes it is.
-            change = (0, 0)
+            across, down = 0, 0
             if previous is not None:
-                change = (position[0] - previous[0], position[1] - previous[1])
+                across, down = position[0] - previous[0], position[1] - previous[1]
             if self.limit:
-                change = tuple(max(-self.limit, min(self.limit, part)) for part in change)
+                across = max(-self.limit, min(self.limit, across))
+                down = max(-self.limit, min(self.limit, down))
             old = self.arrow
             new = (
-                max(0, min(self.width - 1, old[0] + change[0])),
-                max(0, min(self.height - 1, old[1] + change[1])),
+                max(0, min(self.width - 1, old[0] + across)),
+                max(0, min(self.height - 1, old[1] + down)),
             )
             if buttons & 1:
                 self.line(old, new, BLACK)

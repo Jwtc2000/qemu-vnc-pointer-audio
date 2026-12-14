@@ -61,6 +61,7 @@ From the basics to the technical ones, in the order they come up.
 | Viewer | The VNC app you use: it shows the guest's screen and sends your pointer moves and key presses |
 | Port | A numbered door on a machine. One program listens at it, and others connect to it. "TCP 5910" in the diagram means port 5910 |
 | VNC display, `:11` | QEMU numbers the screens it offers over VNC. Display N answers on port 5900 + N, so `:11` is port 5911 |
+| VNC password | An optional password on a VNC display. Weak protection: only its first eight characters count, and nothing sent after it is encrypted |
 | Loopback address | `127.0.0.1`, also called localhost: an address that only programs on the same machine can reach |
 | SSH tunnel | A way to reach such a port from another device, through an encrypted SSH login to the host |
 | HTTPS reverse proxy | A web server placed in front of the sound page that adds encryption and decides who gets in |
@@ -130,7 +131,8 @@ flowchart LR
 
 - Python 3.8 or newer on the machine that runs QEMU. Nothing to install: keep the three scripts in one folder. (The
   tests run on Python 3.8, 3.11, 3.13 and 3.15; the real guest was only ever used with 3.13.)
-- A VNC display for the guest that has no VNC password (see Safety for what that means).
+- A VNC display for the guest. The Quick start gives it no VNC password (see Safety for what that means). The pointer
+  fix also works when it has one; the sound fix does not.
 - For the sound fix: QEMU 4.2 (2019) or newer, which the options shown below need. Tested on QEMU 11 only.
 - For the Background button of the sound page: the `lame` program (`apt install lame` or your system's equivalent).
 - `sox` only if you want to try the command-line example under Sound.
@@ -207,11 +209,15 @@ to the guest, in the emulated keyboard controller or in the guest's mouse driver
 What `vnc_pointer_relay.py` does about it:
 
 - It passes the VNC connection through untouched, except for the viewer's pointer messages.
+- It reads along while the viewer and the display greet each other, to learn the screen size and where the viewer's
+  messages begin. A display with a VNC password works too: the viewer answers the display's challenge, and the relay
+  passes both on without knowing the password.
 - Those it re-sends as steps of at most 110 pixels, 35 ms apart. Moves that arrive faster than that are merged: only
   the newest place counts.
 - A button press or release is never merged and always happens at its own place. Key presses keep their order around it.
 - When a viewer first moves the pointer, the relay pushes the guest pointer into the top left corner once, so both
-  sides start from the same known place.
+  sides start from the same known place. The push is as long as the screen the display reported when the viewer
+  connected, and never shorter than 1280x1024.
 
 Keep the guest's own pointer acceleration off as well (Quick start, step 5): the relay assumes that one pixel of
 movement sent is one pixel moved.
@@ -249,9 +255,14 @@ Set through environment variables:
 | `SMOOTH_GAP` | 0.035 | Seconds between steps |
 | `SMOOTH_MAX` | 8 | Viewers at once (a sound reader counts as one) |
 
-The relay understands the standard client messages, the common extensions (desktop size, continuous updates, fence)
-and QEMU's own (extended key events, audio). On anything else it stops interpreting, passes the rest of that
-connection through unchanged and says so on standard error.
+What the relay can follow:
+
+- **The greeting:** VNC protocol versions 3.3, 3.7 and 3.8, signing in with no password or with a VNC password.
+- **The viewer's messages:** the standard ones, the common extensions (desktop size, continuous updates, fence) and
+  QEMU's own (extended key events, audio).
+
+On anything else it stops interpreting, passes the rest of that connection through unchanged and says so on standard
+error. That includes the other ways of signing in that QEMU offers, TLS and SASL, which encrypt what follows.
 
 ## Sound
 
@@ -291,7 +302,7 @@ The sound is passed on exactly as the guest plays it. There is no volume setting
 |---|---|
 | Pointer still off by a little after every move | Guest pointer speed is not at its slowest setting, or the viewer connects to QEMU directly instead of to the relay |
 | Pointer lands short now and then | Steps are still being lost, for example on a busy or slower machine: raise `SMOOTH_GAP` (try 0.05). A smaller `SMOOTH_STEP` did not help in the measurements here |
-| Pointer goes to the top left corner when you first move it | Intended, once per connection: that is how the relay learns where the guest pointer is |
+| Pointer goes to the top left corner when you first move it | Intended, once per connection: that is how the relay learns where the guest pointer is. It takes under half a second on screens up to 1280x1024, longer on larger ones |
 | `qemu_vnc_audio.py --stats` hears nothing | QEMU sends no audio while the guest plays nothing. Play a sound in the guest first. Then check that the `-vnc` option carries `audiodev=` |
 | The music is very quiet | Some old games mix quiet music under full-volume speech (the one tried here does). Turn the device volume up; boosting it in the stream clips or pumps, which is why there is no setting for it |
 | Sound stops when the phone switches apps | Use the **Background** button, not **Low delay** |
@@ -301,13 +312,20 @@ The sound is passed on exactly as the guest plays it. There is no volume setting
 | Page answers "busy" | `RETRO_MAX` listeners are connected already. A listener who left is noticed within a second or two |
 | Page answers "not served under that name" (421) | You reach it through a proxy or another name: add that name, with its port if it has one, to `RETRO_HOSTS` |
 | The two pointers drift again in the middle of a session | Either something else moved the guest pointer (a program in the guest, or a second viewer): reconnect to line them up. Or the viewer sent something the relay does not know and smoothing was switched off for that connection: the relay's output has a line saying what. Turn off viewer features such as remote resize, and reconnect |
-| No smoothing at all, although the viewer connects through the relay | The display has a VNC password. The relay only smooths displays without one (it passes others through unchanged and says so) |
+| No smoothing at all, although the viewer connects through the relay | The relay could not follow the greeting: the display signs viewers in with TLS or SASL, or the viewer asked for a protocol version the relay does not know. It passes such connections through unchanged, and its output has a line saying why |
 
 ## Tested with
 
 | Guest | QEMU | Viewer | Pointer | Sound |
 |---|---|---|---|---|
 | Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | through the relay 30 of 30 scripted moves, 30 of 30 taps and 29 of 30 drags on target; without it 6, 0 and 7 ([measurements](docs/measurements.md)); "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
+
+Two things were tried without a real guest:
+
+- **A VNC password:** against QEMU 11 itself, with no guest system in it. Through the relay, a scripted viewer signed
+  in with protocol versions 3.3, 3.7 and 3.8, with and without a password, and the relay split a pointer jump into
+  steps each time. A wrong password was turned away.
+- **Screens larger than 1280x1024:** against the pretend guest of the tests only.
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
 issue with the "Tested on" template, whether it worked or not, and if you can, the summary lines of
@@ -332,12 +350,12 @@ Change the `Environment=` lines if you use other ports. What the scripts report 
 
     python3 -m unittest discover -s tests -v
 
-42 tests, standard library only, under a minute. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+54 tests, standard library only, about a minute. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |
 |---|---|
-| `tests/test_relay.py` | The relay, message by message, between a pretend viewer and a pretend display |
+| `tests/test_relay.py` | The relay between a pretend viewer and a pretend display: the greeting in each protocol version, with and without a VNC password, then message by message |
 | `tests/test_audio_web.py` | The sound page's pacing of lost time, and the web server with a stand-in sound source |
 | `tests/test_audio_reader.py` | The sound reader against a pretend display that plays a known sound |
 | `tests/test_measure_pointer.py` | The measurement script against a pretend guest, with and without the 127-pixel limit, alone and through the relay |
@@ -348,14 +366,23 @@ effect measured on the real guest. It does not lose moves that follow each other
 the scripts do what they are meant to; whether that fixes a real guest is what `tools/measure_pointer.py` measures
 ([docs/measurements.md](docs/measurements.md)).
 
+The pretend display can also ask for a VNC password. A real display uses the DES cipher for that; the pretend one uses
+a stand-in from the standard library, which is enough here because the relay never does that calculation: it only
+passes the challenge and the answer on.
+
 The same tests run on GitHub for every push to `main` and every pull request, on Python 3.8, 3.11, 3.13 and 3.15
 (`.github/workflows/tests.yml`).
 
 ## Safety
 
-None of these scripts has a password or encryption, and the VNC display they expect has none either. They bind to
-`127.0.0.1` on purpose. That address is shared by every user and every program on the machine: anyone with an account
-there can see and control the guest and hear its sound. Use this only on a machine where that is acceptable.
+None of these scripts has a password or encryption of its own, and in the Quick start the VNC display has none either.
+They bind to `127.0.0.1` on purpose. That address is shared by every user and every program on the machine: anyone
+with an account there can see and control the guest and hear its sound. Use this only on a machine where that is
+acceptable.
+
+A VNC password on the display (QEMU's `password=on`) changes that only a little: its first eight characters are all
+that count, and nothing sent after the sign-in is encrypted. The relay works with one; the sound scripts do not. It is
+no reason to let any of this listen on a network address.
 
 Reach the scripts from other devices through an SSH tunnel or an HTTPS reverse proxy that you trust and that checks who is
 connecting. Do not change them to listen on a network address. The sound page refuses requests made under a name it was
@@ -365,11 +392,16 @@ DNS rebinding).
 ## Limits
 
 - Tested with one guest on one QEMU version, and with pretend viewers in the tests. The numbers above may differ elsewhere.
+  That guest has a 640x480 screen and no VNC password: larger screens and password sign-in were tried only as
+  described under Tested with.
 - The relay cannot see where the guest pointer really is: it only sends the moves in a way the guest does not lose.
   If something else moves the guest pointer, reconnect the viewer to line them up again. Two viewers moving the pointer
   at once put each other out of line.
-- The push into the corner covers screens up to 1280x1024.
-- Displays with a VNC password, and viewers that connect straight to QEMU, get no help from the relay.
+- Viewers that connect straight to QEMU get no help from the relay. Nor do connections that sign in with TLS or SASL:
+  the relay passes those through unchanged.
+- The sound reader and the measurement script need a display without a VNC password.
+- If the guest switches to a screen larger than 1280x1024 after a viewer has connected, the push into the corner may
+  fall short: reconnect the viewer.
 - Pointer and key messages are delivered in order but a little late: 35 ms for each further step of a long move, so
   about 0.2 s for a jump across a 640-pixel screen.
 

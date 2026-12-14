@@ -90,3 +90,34 @@ pull request (`.github/workflows/tests.yml`).
 
 **Documentation:** the method, the full tables and the limits of the measurements moved from the README to
 `docs/measurements.md`; the README keeps one summary table.
+
+## Password displays and larger screens
+
+Two limits of the relay went:
+
+- **A VNC password.** The relay used to give up on a display with a VNC password and pass the connection through
+  without smoothing. It now reads along on both sides while the viewer and the display greet each other, and follows a
+  sign-in with a VNC password as well as one without. It does not need the password: the viewer answers the display's
+  challenge, and the relay passes both on unchanged. Connections that sign in with TLS or SASL are passed through
+  unchanged, as before.
+- **Screens larger than 1280x1024.** The push into the corner on a viewer's first pointer message was a fixed 1279 by
+  1023 pixels. It is now as long as the screen the display reports in the greeting, and never shorter than before, so
+  nothing changes on screens up to 1280x1024.
+
+How it was checked:
+
+- **The real guest** (Windows 95, 640x480, no password): 10 scripted moves straight to QEMU and 10 through the changed
+  relay gave the same readings, row for row, as the recorded ones (2 and 10 on target).
+- **QEMU 11 with no guest system in it:** through the relay, a scripted viewer signed in with protocol versions 3.3, 3.7
+  and 3.8, with and without a VNC password. All six worked, and each time the relay split a pointer jump into steps. A
+  wrong password was turned away.
+- **Larger screens:** the pretend guest only (1920x1200 with its pointer in the far corner). No real guest with such a
+  screen was tried.
+- **The tests themselves:** each new test was seen to fail with the relay broken on purpose in the way it guards
+  against (five ways).
+
+Still as before: the sound reader and the measurement script need a display without a password.
+
+**Tests:** 54, up from 42. The pretend display (`tests/fake_vnc.py`) can ask for a VNC password and speaks the three
+protocol versions; like a real one it says each part of the greeting only after the viewer's part before it, so a relay
+that held something back would be caught waiting.

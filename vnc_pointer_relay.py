@@ -14,12 +14,17 @@ re-sends as steps of at most STEP pixels, GAP seconds apart. Moves the viewer se
 that are merged (only the newest place counts); a button press or release is never merged and
 always happens at its own place. Key presses keep their order relative to pointer messages;
 requests for the picture are passed on at once. On a viewer's first pointer message the guest
-pointer is pushed into the top left corner, so both sides start from the same known place (screens
-up to 1280 x 1024).
+pointer is pushed into the top left corner, so both sides start from the same known place. The
+push is as long as the screen the display reports, and never shorter than 1280 x 1024.
 
-Limits: the display must have no VNC password (security type "None"). With any other type, or
-after a viewer message this relay does not know, the connection is passed through unchanged and
-one line on standard error says so. Listens on 127.0.0.1 only; connects to 127.0.0.1 only.
+The greeting: the relay reads along while the viewer and the display greet each other, to learn
+the screen size and to know where the viewer's messages begin. It follows a display with no
+password and one with a VNC password. It never needs the password itself: the viewer answers the
+display's challenge, and the relay passes both on as they are.
+
+Limits: with any other security type (TLS, SASL), a protocol version other than 3.3, 3.7 or 3.8,
+or after a viewer message this relay does not know, the connection is passed through unchanged
+and one line on standard error says so. Listens on 127.0.0.1 only; connects to 127.0.0.1 only.
 
 Environment: SMOOTH_LISTEN (default 5910), SMOOTH_TARGET (default 5911), SMOOTH_STEP (110),
 SMOOTH_GAP (0.035), SMOOTH_MAX (viewers at once, 8).
@@ -41,14 +46,23 @@ STEP = int(os.environ.get("SMOOTH_STEP", "110"))
 GAP = float(os.environ.get("SMOOTH_GAP", "0.035"))
 MAX = int(os.environ.get("SMOOTH_MAX", "8"))
 
-# Far enough to reach the corner from anywhere on a screen up to 1280 x 1024.
+# The push into the corner starts at least this far out: enough for a screen of 1280 x 1024, also
+# when the display reported a smaller one (a guest that was still starting up, for example).
 HOME_FROM = (1279, 1023)
-# Seconds a viewer gets to finish the VNC greeting.
+# Seconds the viewer and the display get for each part of the VNC greeting.
 HANDSHAKE_TIMEOUT = 15
 # Clipboard text above this size ends the interpreting (QEMU's own limit is 1 MiB).
 CUT_MAX = 1 << 20
 # Waiting input messages per viewer before its reader pauses.
 QUEUE_MAX = 2000
+
+# Protocol versions a viewer can ask for. In the old ones the display decides how the viewer
+# signs in; in the newer ones it lists what it offers and the viewer picks.
+DISPLAY_DECIDES = (b"RFB 003.003", b"RFB 003.004", b"RFB 003.005")
+VIEWER_PICKS = (b"RFB 003.007", b"RFB 003.008")
+# The two ways of signing in (security types) this relay can follow.
+NO_PASSWORD = 1
+VNC_PASSWORD = 2
 
 # Message types a VNC viewer sends (RFB protocol), and the two QEMU adds under type 255.
 SET_PIXEL_FORMAT = 0
@@ -90,6 +104,17 @@ def note(message: str) -> None:
     sys.stderr.flush()
 
 
+def receive(source: socket.socket, count: int) -> bytes:
+    """Read exactly count bytes from a socket."""
+    data = bytearray()
+    while len(data) < count:
+        part = source.recv(min(count - len(data), 65536))
+        if not part:
+            raise EOFError
+        data += part
+    return bytes(data)
+
+
 def pipe(source: socket.socket, destination: socket.socket) -> None:
     """Copy bytes one way until either side ends, then shut both sockets down."""
     try:
@@ -111,8 +136,9 @@ def pipe(source: socket.socket, destination: socket.socket) -> None:
 class Viewer:
     """One viewer connection.
 
-    The reader (run) parses the viewer's messages. The sender thread delivers pointer and key
-    messages in order, pacing the pointer. Everything else is passed on by the reader at once.
+    The reader (run) follows the greeting and then parses the viewer's messages. The sender
+    thread delivers pointer and key messages in order, pacing the pointer. Everything else is
+    passed on by the reader at once. What the display sends goes to the viewer untouched.
     """
 
     def __init__(self, viewer: socket.socket, display: socket.socket) -> None:
@@ -128,21 +154,18 @@ class Viewer:
         self.queued_mask = 0
         self.sending = False
         self.done = False
-        # The sender's view of the guest: where its pointer is, which buttons are down, and when
-        # the last pointer message went out.
-        self.pos: Optional[Tuple[int, int]] = None
+        # The size of the screen, as the display reported it in the greeting.
+        self.screen = (0, 0)
+        # The sender's view of the guest: whether its pointer has been put in the corner yet,
+        # where it is, which buttons are down, and when the last pointer message went out.
+        self.homed = False
+        self.pos = (0, 0)
         self.mask = 0
         self.last_sent = 0.0
 
     def read(self, count: int) -> bytes:
         """Read exactly count bytes from the viewer."""
-        data = bytearray()
-        while len(data) < count:
-            part = self.viewer.recv(min(count - len(data), 65536))
-            if not part:
-                raise EOFError
-            data += part
-        return bytes(data)
+        return receive(self.viewer, count)
 
     def send(self, data: bytes) -> None:
         """Send bytes to the display."""
@@ -223,6 +246,19 @@ class Viewer:
         self.send(struct.pack(">BBHH", POINTER_EVENT, mask, x, y))
         self.last_sent = time.monotonic()
 
+    def home(self) -> None:
+        """Push the guest pointer into the top left corner, wherever it is now.
+
+        One message says "the pointer is far out to the bottom right"; the steps from there to
+        0, 0 then move the guest pointer up and left by at least a whole screen.
+        """
+        width, height = self.screen
+        far_out = (max(HOME_FROM[0], width - 1), max(HOME_FROM[1], height - 1))
+        self.send_pointer(0, *far_out)
+        self.pos = far_out
+        self.glide(0, 0, 0)
+        self.homed = True
+
     def glide(self, mask: int, x: int, y: int) -> None:
         """Move from the current place to (x, y) in steps of at most STEP pixels."""
         from_x, from_y = self.pos
@@ -236,11 +272,9 @@ class Viewer:
 
     def pointer(self, mask: int, x: int, y: int) -> None:
         """Deliver one pointer message from the viewer as paced steps."""
-        if self.pos is None:
-            # The first pointer message: put the guest pointer in the corner.
-            self.send_pointer(0, *HOME_FROM)
-            self.pos = HOME_FROM
-            self.glide(0, 0, 0)
+        if not self.homed:
+            # The viewer's first pointer message.
+            self.home()
         moved = (x, y) != self.pos
         if moved:
             # Travel with the buttons as they were; the last step is (x, y).
@@ -251,28 +285,71 @@ class Viewer:
 
     # ---- The reader
 
-    def greeting(self) -> bool:
-        """Pass on the viewer's side of the VNC greeting.
+    def to_viewer(self, count: int) -> bytes:
+        """Pass the next count bytes of the greeting from the display to the viewer."""
+        data = receive(self.display, count)
+        self.viewer.sendall(data)
+        return data
 
-        Returns False when the viewer chose a security type other than "None". What follows then
-        is not laid out the way this relay expects, so the caller passes it through unchanged.
+    def to_display(self, count: int) -> bytes:
+        """Pass the next count bytes of the greeting from the viewer to the display."""
+        data = self.read(count)
+        self.send(data)
+        return data
+
+    def unsmoothed(self, why: str) -> bool:
+        """Say why this connection is passed through as it is. Returns False, for greet()."""
+        note("%s: passing this connection through without smoothing" % why)
+        return False
+
+    def greeting(self) -> bool:
+        """Pass the VNC greeting between the viewer and the display, reading along.
+
+        Returns True when the viewer's messages can be interpreted from here on. Returns False
+        when they cannot; the caller then passes the rest of the connection through unchanged.
+        Either way, every byte read here has been passed on.
         """
-        self.viewer.settimeout(HANDSHAKE_TIMEOUT)
-        version = self.read(12)
-        self.send(version)
-        if version[:11] in (b"RFB 003.007", b"RFB 003.008"):
-            # In these versions the viewer names the security type it chose.
-            security = self.read(1)
-            self.send(security)
-            if security != b"\x01":
-                self.viewer.settimeout(None)
-                note(
-                    "viewer chose security type %d, not 'None': passing through without smoothing"
-                    % security[0]
-                )
-                return False
-        self.send(self.read(1))  # the "shared" flag
-        self.viewer.settimeout(None)
+        for sock in (self.viewer, self.display):
+            sock.settimeout(HANDSHAKE_TIMEOUT)
+        try:
+            return self.greet()
+        finally:
+            for sock in (self.viewer, self.display):
+                sock.settimeout(None)
+
+    def greet(self) -> bool:
+        """The greeting itself, part by part in the order the two sides speak; see greeting()."""
+        if not self.to_viewer(12).startswith(b"RFB "):
+            return self.unsmoothed("the display did not answer as a VNC display")
+        version = self.to_display(12)[:11]
+        if version in VIEWER_PICKS:
+            count = self.to_viewer(1)[0]
+            if count == 0:
+                return self.unsmoothed("the display refused the connection")
+            offered = self.to_viewer(count)
+            security = self.to_display(1)[0]
+            if security not in offered:
+                return self.unsmoothed("the viewer chose security type %d, not on offer" % security)
+            # With no password, only version 3.8 has the display say "accepted".
+            verdict_follows = security != NO_PASSWORD or version == b"RFB 003.008"
+        elif version in DISPLAY_DECIDES:
+            security = struct.unpack(">I", self.to_viewer(4))[0]
+            if security == 0:
+                return self.unsmoothed("the display refused the connection")
+            verdict_follows = security != NO_PASSWORD
+        else:
+            return self.unsmoothed("the viewer asked for protocol version %r" % version)
+        if security == VNC_PASSWORD:
+            self.to_viewer(16)  # the display's challenge
+            self.to_display(16)  # the viewer's answer, worked out from its password
+        elif security != NO_PASSWORD:
+            return self.unsmoothed("security type %d is not one this relay can follow" % security)
+        if verdict_follows and self.to_viewer(4) != bytes(4):
+            return self.unsmoothed("the display turned the viewer away (wrong password?)")
+        self.to_display(1)  # the "shared" flag
+        # The display's description of itself starts with the width and height of its screen.
+        width, height = struct.unpack(">HH", self.to_viewer(4))
+        self.screen = (width, height)
         return True
 
     def forward_message(self) -> Optional[Tuple[bytes, str]]:
@@ -328,12 +405,15 @@ class Viewer:
         return None
 
     def run(self) -> None:
-        """Read and pass on the viewer's messages until the connection ends."""
-        if not self.greeting():
+        """Follow the greeting, then read and pass on the viewer's messages to the end."""
+        smoothing = self.greeting()
+        # From here on, everything the display sends goes to the viewer on a thread of its own.
+        threading.Thread(target=pipe, args=(self.display, self.viewer), daemon=True).start()
+        if not smoothing:
             pipe(self.viewer, self.display)
             return
         threading.Thread(target=self.sender, daemon=True).start()
-        unknown = None
+        unknown: Optional[Tuple[bytes, str]] = None
         while unknown is None:
             unknown = self.forward_message()
         # A message this relay does not know: deliver what is waiting, then pass the rest of the
@@ -351,19 +431,16 @@ class Viewer:
 
 def serve(viewer: socket.socket) -> None:
     """Handle one viewer connection from start to finish, then free its place."""
-    display = None
-    session = None
+    display: Optional[socket.socket] = None
+    session: Optional[Viewer] = None
     try:
         try:
             display = socket.create_connection(("127.0.0.1", TARGET), 5)
         except OSError:
             return
-        display.settimeout(None)
         for sock in (viewer, display):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        # Everything the display sends goes to the viewer untouched, on a thread of its own.
-        threading.Thread(target=pipe, args=(display, viewer), daemon=True).start()
         session = Viewer(viewer, display)
         session.run()
     except (EOFError, OSError, struct.error):
