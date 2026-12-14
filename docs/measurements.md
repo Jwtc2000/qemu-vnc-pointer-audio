@@ -20,10 +20,19 @@ short drag. Through the relay, 30 of 30 moves, 30 of 30 taps and 29 of 30 drags 
 |---|---|
 | Guest | Windows 95, 640x480 in 256 colours, PS/2 mouse, pointer speed at its slowest setting |
 | QEMU | 11, software emulation (TCG) |
+| Host | The guest ran on two host CPU cores held at 1.4 GHz, well below their usual 3.5 GHz (see below) |
 | Relay | `vnc_pointer_relay.py` with its default settings: steps of at most 110 pixels, 35 ms apart |
 | Date | 13 December 2026 |
 | Runs | one of each line in the tables below, 30 moves each |
 | Readings | [`measurements/`](../measurements/), one line per move |
+
+**The host was slowed on purpose.** This Windows 95 guest can stop at start-up with a "Windows protection error" when
+the emulated processor runs too fast. So whenever it runs, the two host CPU cores it is tied to are held at their
+lowest speed: 1.4 GHz in place of 3.5 GHz (on Linux, through the cores' `scaling_max_freq`). Every reading on this page
+was taken that way.
+
+That matters for the numbers. In software emulation the guest runs as fast as the host lets it, and the lost moves are
+a matter of timing. On a host at full speed the gap that works may be shorter or longer. That was not tried.
 
 ## Method
 
@@ -123,7 +132,8 @@ target out of 30:
 - **Smaller steps are not safer.** A move needs more of them, and each one is another chance to lose one. Every error in
   these runs equals one or more whole steps of that move going missing.
 - **Each cell is one run of 30 moves on one guest on one machine.** A cell that says 30 means no loss was seen in 30
-  moves, not that none can happen. On a faster or slower machine the gap that works may differ.
+  moves, not that none can happen. On a faster or slower machine the gap that works may differ, and this machine was
+  slowed on purpose (see Set-up).
 - **The effect was measured, not its cause.** Where the rest of a large move is lost (the emulated keyboard controller
   or the guest's mouse driver) was not determined; see the README.
 - **Not measured:** other guest systems, other QEMU versions, hardware virtualisation (KVM), the right and middle
