@@ -131,3 +131,8 @@ file is named, and the number of tests the README gives is the number there are.
 followed, and whether a sentence is true still takes a reader.
 
 `tests/test_style.py` also asks for type hints on every function. **Tests:** 59.
+
+**Type hints checked.** On GitHub, mypy in strict mode now checks the type hints of the scripts and the test helpers
+(an exact version, verified by checksum; `.github/type-check-requirements.txt`). Its first run had thirteen findings in
+three files. None was a fault in what the scripts do: values the hints said could be missing, and library types
+without their contents named. They were dealt with, with no change in behaviour, and the check is now required.

@@ -372,7 +372,8 @@ a stand-in from the standard library, which is enough here because the relay nev
 passes the challenge and the answer on.
 
 The same tests run on GitHub for every push to `main` and every pull request, on Python 3.8, 3.11, 3.13 and 3.15
-(`.github/workflows/tests.yml`).
+(`.github/workflows/tests.yml`). The type hints of the scripts are checked there as well, with mypy in strict mode.
+mypy is not part of Python's standard library, so the command above does not run it.
 
 ## Safety
 

@@ -38,12 +38,11 @@ jobs:
       - name: Run the tests
         run: python -m unittest discover -s tests -v
 
+  # mypy is not in the standard library, so this is a job of its own and not one of the tests.
   types:
     name: Type hints
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Reporting only for now: what it finds is shown, and does not yet fail the run.
-    continue-on-error: true
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
