@@ -350,7 +350,7 @@ Change the `Environment=` lines if you use other ports. What the scripts report 
 
     python3 -m unittest discover -s tests -v
 
-54 tests, standard library only, about a minute. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+59 tests, standard library only, about a minute. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |
@@ -359,7 +359,8 @@ is not installed.
 | `tests/test_audio_web.py` | The sound page's pacing of lost time, and the web server with a stand-in sound source |
 | `tests/test_audio_reader.py` | The sound reader against a pretend display that plays a known sound |
 | `tests/test_measure_pointer.py` | The measurement script against a pretend guest, with and without the 127-pixel limit, alone and through the relay |
-| `tests/test_style.py` | The code style: lines of at most 100 characters, one statement per line, a description on every function |
+| `tests/test_docs.py` | This documentation: links inside the repository lead somewhere, the settings tables give the scripts' real defaults, and the number of tests above is right |
+| `tests/test_style.py` | The code style: lines of at most 100 characters, one statement per line, a description and type hints on every function |
 
 The pretend guest (`tests/fake_vnc.py`) has a relative mouse that moves at most 127 pixels per message, which is the
 effect measured on the real guest. It does not lose moves that follow each other too quickly. So the tests check that

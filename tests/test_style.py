@@ -1,8 +1,11 @@
 """The code style this repository keeps to, checked so that it stays true.
 
-Every Python file: lines of at most 100 characters, one statement per line, and a description
-(docstring) on every module, class and function. Test methods are named for what they check and
-need none.
+Every Python file: lines of at most 100 characters, one statement per line, a description
+(docstring) on every module, class and function, and type hints on everything a function takes
+and gives back. Test methods are named for what they check and need neither.
+
+This checks that the type hints are there. Whether they are right is checked by mypy, which is
+not in the standard library and so runs on GitHub only (.github/workflows/tests.yml).
 
     python3 -m unittest discover -s tests -v
 """
@@ -18,6 +21,22 @@ FILES = sorted(path for path in ROOT.rglob("*.py") if ".git" not in path.parts)
 WIDTH = 100
 # Names that unittest calls by itself.
 TEST_HOOKS = ("setUp", "tearDown", "setUpClass", "tearDownClass")
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def untyped(function: ast.AST) -> list:
+    """The parts of a function definition that have no type hint: parameter names, "result"."""
+    assert isinstance(function, FUNCTIONS)
+    spec = function.args
+    parameters = list(getattr(spec, "posonlyargs", [])) + spec.args + spec.kwonlyargs
+    parameters += [extra for extra in (spec.vararg, spec.kwarg) if extra is not None]
+    missing = [
+        parameter.arg for parameter in parameters
+        if parameter.annotation is None and parameter.arg not in ("self", "cls")
+    ]
+    if function.returns is None:
+        missing.append("result")
+    return missing
 
 
 class Style(unittest.TestCase):
@@ -40,7 +59,7 @@ class Style(unittest.TestCase):
                         self.assertFalse(token.type == tokenize.OP and token.string == ";")
 
     def test_everything_is_described(self):
-        kinds = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        kinds = (ast.Module, ast.ClassDef) + FUNCTIONS
         for path in FILES:
             for node in ast.walk(ast.parse(path.read_text())):
                 if not isinstance(node, kinds):
@@ -50,6 +69,16 @@ class Style(unittest.TestCase):
                     continue
                 with self.subTest(file=path.name, name=name):
                     self.assertTrue(ast.get_docstring(node), "no description")
+
+    def test_every_function_has_type_hints(self):
+        for path in FILES:
+            for node in ast.walk(ast.parse(path.read_text())):
+                if not isinstance(node, FUNCTIONS):
+                    continue
+                if node.name.startswith("test_") or node.name in TEST_HOOKS:
+                    continue
+                with self.subTest(file=path.name, name=node.name):
+                    self.assertEqual(untyped(node), [], "no type hint")
 
 
 if __name__ == "__main__":

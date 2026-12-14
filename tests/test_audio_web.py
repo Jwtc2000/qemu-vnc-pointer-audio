@@ -139,7 +139,9 @@ class ServerCase(unittest.TestCase):
         self.server.kill()
         self.server.wait()
 
-    def get(self, path: str, host: Optional[str] = None, timeout: float = 5):
+    def get(
+        self, path: str, host: Optional[str] = None, timeout: float = 5
+    ) -> Tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
         """Send a GET request; return (the connection, the response)."""
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         connection.putrequest("GET", path, skip_host=True)

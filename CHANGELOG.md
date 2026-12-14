@@ -121,3 +121,13 @@ Still as before: the sound reader and the measurement script need a display with
 **Tests:** 54, up from 42. The pretend display (`tests/fake_vnc.py`) can ask for a VNC password and speaks the three
 protocol versions; like a real one it says each part of the greeting only after the viewer's part before it, so a relay
 that held something back would be caught waiting.
+
+## The documentation is tested too
+
+The audits of the README had found a quoted example that was not in the readings and defaults that had to be compared
+with the code by hand. `tests/test_docs.py` now does the part a program can do: every link to a file or heading in the
+repository leads somewhere, the settings tables list every setting the scripts read with its real default, every test
+file is named, and the number of tests the README gives is the number there are. Links to other web sites are not
+followed, and whether a sentence is true still takes a reader.
+
+`tests/test_style.py` also asks for type hints on every function. **Tests:** 59.
