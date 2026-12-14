@@ -417,6 +417,61 @@ class PointerToTablet(WithTablet):
             pressed + [pen(ELSEWHERE, TIP)] + twice((ELSEWHERE, HOVER), (FAR_CORNER, HOVER)),
         )
 
+    def test_a_viewer_that_leaves_while_the_guest_is_not_reading_is_let_go_of_later(self):
+        guest = self.guest()
+        first, second = Session(self, self.tablet), Session(self, self.tablet)
+        first.point(1, MIDDLE)
+        pressed = twice((MIDDLE, HOVER), (MIDDLE, TIP))
+        self.assert_reports(guest, pressed)
+        guest.reading.clear()
+        time.sleep(0.15)
+        first.point(1, ELSEWHERE)
+        self.assertTrue(wait_until(lambda: self.tablet.deaf, 2.0))
+        # The first viewer goes with the button held, and the guest cannot be told now.
+        first.viewer.close()
+        self.assertTrue(wait_until(lambda: self.tablet.lapsed))
+        guest.reading.set()
+        self.assert_reports(guest, pressed + [pen(ELSEWHERE, TIP)])
+        # Another viewer's move does not drag with that button.
+        second.point(0, FAR_CORNER)
+        self.assert_reports(
+            guest,
+            pressed + [pen(ELSEWHERE, TIP)] + twice((ELSEWHERE, HOVER), (FAR_CORNER, HOVER)),
+        )
+
+    def test_a_press_that_only_half_reached_the_pen_is_let_go_and_the_mouse_starts_afresh(self):
+        guest = self.guest(started=False)
+        session = Session(self, self.tablet)
+        session.point(0, MIDDLE)
+        far_out = ("p", 0, relay.HOME_FROM[0], relay.HOME_FROM[1])
+        self.assertEqual(session.mouse_messages().count(far_out), 1)
+        guest.start_driver()
+        self.assertTrue(wait_until(self.tablet.in_use))
+        real_send = self.tablet.send
+        sent: List[tuple] = []
+
+        def three_and_no_more(report: Tuple[int, int, bool, bool]) -> bool:
+            """Send the first three reports; after that the guest counts as not reading."""
+            sent.append(report)
+            if len(sent) <= 3:
+                return real_send(report)
+            self.tablet.deaf = True
+            return False
+
+        # The press goes out once, its repeat does not: the viewer is given the mouse.
+        with mock.patch.object(self.tablet, "send", side_effect=three_and_no_more):
+            session.point(1, ELSEWHERE)
+            self.assertTrue(wait_until(lambda: len(sent) == 4))
+            self.assertEqual(session.mouse_messages()[-1], ("p", 1) + ELSEWHERE)
+        # The pen has moved the pointer, so the mouse was pushed into the corner once more.
+        self.assertEqual(session.mouse_messages().count(far_out), 2)
+        half = twice((ELSEWHERE, HOVER)) + [pen(ELSEWHERE, TIP)]
+        self.assert_reports(guest, half)
+        # Back on the pen: the half-made press is let go where it was, before the move.
+        session.point(0, FAR_CORNER)
+        self.assert_reports(guest, half + twice((ELSEWHERE, HOVER), (FAR_CORNER, HOVER)))
+        self.assertEqual(session.mouse_messages()[-1], ("p", 0) + ELSEWHERE)
+
     def test_a_report_that_could_not_be_sent_is_not_remembered_as_said(self):
         guest = self.guest()
         here = pen(MIDDLE, HOVER)
