@@ -90,7 +90,8 @@ an earlier drag reads as ending short (this happened: see the results).
 all arrive? The pointer is parked near the bottom right corner and the picture is read. Then the taps follow one
 after the other: one event with the button down at a new place, `--hold` seconds later one with it up, `--every`
 seconds later the next. Each tap has its own point on a grid 20 pixels apart inside `--area`, more than 100 pixels
-from the tap before. When the picture has stopped changing, each point either has turned black or has not, and every
+from the tap before and never within 32 pixels of where the pointer is parked, which would cover the dot. When the
+picture has stopped changing, each point either has turned black or has not, and every
 other pixel of the area that turned black is counted. There is no walk into the corner between taps, so this says
 nothing about a setup in which the pointers drift.
 

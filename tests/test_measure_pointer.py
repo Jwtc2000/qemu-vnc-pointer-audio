@@ -154,6 +154,24 @@ class TapsAndDrags(unittest.TestCase):
             measure(display.port, "--mode", "quick", "--area", "60,60,160,160")
         display.close()
 
+    def test_no_quick_tap_goes_where_the_pointer_is_parked(self):
+        parked = (620, 440)
+        whole_screen = (90, 70, 639, 479)
+        self.assertIn(parked, measure_pointer.quick_places(whole_screen, 350))
+        places = measure_pointer.quick_places(whole_screen, 350, parked)
+        self.assertEqual(len(places), 350)
+        under = [
+            place for place in places
+            if abs(place[0] - parked[0]) < 32 and abs(place[1] - parked[1]) < 32
+        ]
+        self.assertEqual(under, [])
+        # An area that keeps clear of that place gets the same taps as before.
+        recorded = (90, 70, 590, 330)
+        self.assertEqual(
+            measure_pointer.quick_places(recorded, 100, parked),
+            measure_pointer.quick_places(recorded, 100),
+        )
+
     def test_an_area_off_the_screen_is_refused(self):
         display = FakeDisplay(640, 480)
         with self.assertRaises(SystemExit):
