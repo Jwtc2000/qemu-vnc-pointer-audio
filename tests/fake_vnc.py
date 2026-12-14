@@ -7,6 +7,10 @@ black line on the white picture, the way a pencil in a paint program does; the r
 white. The arrow is part of the picture a client reads back (unless
 show_arrow=False, for a guest whose pointer cannot be seen in the picture).
 
+The guest can have a tablet as well: pen() puts the arrow at a place on the screen, whatever the
+mouse did before, and draws in the same way. fake_tablet_guest.py calls it for a pretend tablet
+driver.
+
 With sound=..., the display plays those bytes to a client that switches QEMU's audio messages on,
 and then hangs up (or, with linger=True, stays connected and silent).
 
@@ -120,6 +124,8 @@ class FakeDisplay:
         self.canvas = bytearray([WHITE]) * (width * height)
         # Where the guest's arrow is. Shared by all clients, like the real guest's.
         self.arrow = (width // 2, height // 2)
+        # How many pointer messages the guest's mouse has been sent, by all clients together.
+        self.mouse_messages = 0
         self.lock = threading.Lock()
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
@@ -250,6 +256,7 @@ class FakeDisplay:
     def move(self, previous: Optional[Point], position: Point, buttons: int) -> None:
         """Apply one pointer message: move the arrow, and draw if a button is held."""
         with self.lock:
+            self.mouse_messages += 1
             # A client's first message only tells the display where the client believes it is.
             across, down = 0, 0
             if previous is not None:
@@ -257,16 +264,32 @@ class FakeDisplay:
             if self.limit:
                 across = max(-self.limit, min(self.limit, across))
                 down = max(-self.limit, min(self.limit, down))
-            old = self.arrow
-            new = (
-                max(0, min(self.width - 1, old[0] + across)),
-                max(0, min(self.height - 1, old[1] + down)),
-            )
-            if buttons & 1:
-                self.line(old, new, BLACK)
-            elif buttons & 4:
-                self.line(old, new, WHITE)
-            self.arrow = new
+            self.arrive((self.arrow[0] + across, self.arrow[1] + down), buttons)
+
+    def pen(self, position: Point, buttons: int) -> None:
+        """Put the arrow at a place on the screen, as a tablet does, and draw if a button is held.
+
+        The buttons count as in a pointer message: 1 is the left one (a pen's tip), 4 the right
+        one (a pen's side switch).
+        """
+        with self.lock:
+            self.arrive(position, buttons)
+
+    def arrive(self, position: Point, buttons: int) -> None:
+        """Move the arrow to a place, kept on the screen, drawing on the way if a button is held.
+
+        The caller holds self.lock.
+        """
+        old = self.arrow
+        new = (
+            max(0, min(self.width - 1, position[0])),
+            max(0, min(self.height - 1, position[1])),
+        )
+        if buttons & 1:
+            self.line(old, new, BLACK)
+        elif buttons & 4:
+            self.line(old, new, WHITE)
+        self.arrow = new
 
     def line(self, start: Point, end: Point, colour: int) -> None:
         """Draw a straight line of single pixels on the canvas, both ends included."""

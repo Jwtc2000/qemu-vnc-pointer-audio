@@ -15,6 +15,31 @@ is a step that was tried on that guest; the commits up to the first README repla
 - **Fixed:** connections to the display stayed open after a viewer left (socket closed without shutdown while another
   thread was reading it).
 
+## Tablet mode
+
+Asked later: could the trouble with the relative mouse be avoided instead of worked around? What is borrowed here and
+what is not is in `CREDITS.md`.
+
+1. **QEMU's own serial tablet** (`-chardev wctablet`) with Wacom's PenPartner driver for Windows 95: the pointer went
+   to the right place, the button was the wrong way round. Not usable for taps with this driver.
+2. **A stand-in tablet outside QEMU,** a script on a socket that QEMU uses as the guest's serial port: worked fully.
+   Found on the way: the driver takes a press that comes with a jump at the place the pen had before.
+3. **Built into the relay** as an option (`SMOOTH_TABLET`). The mouse steps stay as they were and are used whenever
+   the guest is not using the tablet. A report waits until the guest has read the one before it.
+4. **The part of the tablet the driver spreads over the screen** was a little off at the top: 4 of 30 moves landed
+   one pixel high. Fitted again to all readings: 60 of 60 on target.
+5. **5 quick taps of 550 left no dot.** The driver now and then acts as if a report had not come, the more often the
+   closer it follows the one before. Each button state is now sent twice, 20 ms apart: 600 of 600 in the recorded
+   runs, and 890 of 890 in an earlier form of the same check that was not kept. Tried and dropped: the press three
+   times in one go (stray lines), and filler bytes after each report (lost nearly every tap).
+6. **The measurement script** got a mode for many quick taps (`--mode quick`) and a way to work out the tablet's
+   area for another driver (`--tablet-area`).
+7. **Licences checked before publication.** The few lines taken from QEMU's `wctablet.c` are under the MIT licence
+   and are credited with its notice. The tests' report reader had followed the Linux kernel's driver too closely for
+   a repository under the MIT licence; it was written again from the layout alone.
+
+Open: not yet tried by hand from a touch viewer. One driver, one guest, one screen size.
+
 ## Sound
 
 1. First page: raw stream and MP3 stream, volume boosted six times because the test music was quiet.

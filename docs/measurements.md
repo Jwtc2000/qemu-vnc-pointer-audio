@@ -6,11 +6,14 @@ The short version is in the [README](../README.md#why-the-pointers-drift), and t
 
 **In short.** Sent straight to QEMU, a pointer move longer than 127 pixels stopped after 127, and a tap turned into a
 short drag. Through the relay, 30 of 30 moves, 30 of 30 taps and 29 of 30 drags did what was asked. For steps of up to
-127 pixels, what decided whether a move arrived was the pause between its steps, not their size.
+127 pixels, what decided whether a move arrived was the pause between its steps, not their size. In the relay's
+optional tablet mode the same held without steps: 60 of 60 moves, 30 of 30 taps, 29 of 30 drags, 600 of 600 quick taps.
 
 - [Set-up](#set-up)
 - [Method](#method)
 - [Results](#results): [plain moves](#plain-moves), [taps and drags](#taps-and-drags), [step and gap](#step-and-gap)
+- [Tablet mode](#tablet-mode): [results](#results-in-tablet-mode), [the part of the tablet](#the-part-of-the-tablet),
+  [two habits of the driver](#two-habits-of-the-driver)
 - [What this shows, and what it does not](#what-this-shows-and-what-it-does-not)
 - [Repeat it on your own guest](#repeat-it-on-your-own-guest)
 - [The readings files](#the-readings-files)
@@ -80,7 +83,16 @@ set to a rectangle of the screen well inside its white canvas. Every press happe
 For a tap, the mark's pixel nearest the target is taken as the press, its distance from the target is the error, and
 the mark counts as a dot when all of it lies within 2 pixels of that pixel. For a drag, the mark's pixel nearest the
 start is taken as the press and the one nearest the target as the release. The canvas was cleared between runs, because
-a mark drawn over an older one adds no new pixels.
+a mark drawn over an older one adds no new pixels. It is not cleared within a run, so a drag that ends on the line of
+an earlier drag reads as ending short (this happened: see the results).
+
+**Quick taps** (`--mode quick`) are a faster check for a setup where taps already land in the right place: do they
+all arrive? The pointer is parked near the bottom right corner and the picture is read. Then the taps follow one
+after the other: one event with the button down at a new place, `--hold` seconds later one with it up, `--every`
+seconds later the next. Each tap has its own point on a grid 20 pixels apart inside `--area`, more than 100 pixels
+from the tap before. When the picture has stopped changing, each point either has turned black or has not, and every
+other pixel of the area that turned black is counted. There is no walk into the corner between taps, so this says
+nothing about a setup in which the pointers drift.
 
 ## Results
 
@@ -109,8 +121,11 @@ and dragged towards the target, stopping after 127 pixels. Even a tap 24 pixels 
 without the relay is not only misplaced, it is a short drag from the wrong place. Drags began in the right place and
 stopped short of the target, by as much as 301 pixels.
 
-Through the relay the one drag that missed ended 2 pixels short of its target. That may be the paint program not
-drawing the last pixels of the stroke: this reading cannot tell the two apart.
+Through the relay one drag read as ending 2 pixels short of its target, and another 1 pixel short, which still counts.
+Most likely neither fell short. Both end where the line of an earlier drag of the same run passes, and the script only
+sees pixels that newly turned black. The same two drags read the same way in tablet mode, and there the picture was
+looked at: the end pixels are black ([Tablet mode](#tablet-mode)). For this run the picture was not kept, so here it
+stays "most likely".
 
 ### Step and gap
 
@@ -123,6 +138,105 @@ target out of 30:
 | 60 px | 1 | 20 | 29 | 30 |
 | 110 px | 5 | 27 | 30 | 30 |
 | 127 px | 6 | 29 | 30 | 30 |
+
+## Tablet mode
+
+The relay's optional [tablet mode](../README.md#tablet-mode), measured on the same guest the same evening.
+
+| | |
+|---|---|
+| Guest | As in Set-up, plus Wacom's PenPartner driver for Windows 95, version 2.50, with the tablet on COM1 |
+| QEMU | As in Set-up, plus a serial port connected to the relay's socket (`-chardev socket,...,reconnect-ms=1000 -serial chardev:...`) |
+| Relay | `vnc_pointer_relay.py` with `SMOOTH_TABLET` set and its other settings at their defaults: pen reports 20 ms apart, each button state twice, the part of the tablet given below |
+| Viewer | The script only. No hand on a touch screen yet |
+| Runs | One of each line in the table below |
+| Readings | [`measurements/2026-12-13-windows95-qemu11-tablet.tsv`](../measurements/2026-12-13-windows95-qemu11-tablet.tsv) |
+
+### Results in tablet mode
+
+| | Relay, mouse steps | Relay, tablet mode |
+|---|---|---|
+| Pointer moves that landed on target | 30 of 30 | 60 of 60 |
+| Taps that left a dot at the target | 30 of 30 | 30 of 30 |
+| Drags that began and ended where asked (within 1 px) | 29 of 30 | 29 of 30 |
+| Quick taps that left their dot | 350 of 350 | 600 of 600 |
+
+- **Moves.** Every one of the 60 landed on the pixel asked for, the 47 longer than 127 pixels included. Each was one
+  jump: the mouse was not moved at all.
+- **Drags.** The script's count is 29 of 30: drag 15 read as ending 2 pixels short and drag 30 as ending 1 pixel
+  short, exactly as in the mouse-steps run. Afterwards the picture was read once more. All four last pixels of both
+  lines are black, and in both cases an earlier drag's line (drags 10 and 26) passes within a pixel of the end. So
+  both drags most likely ended where asked, and the script could not see it because those pixels were black already.
+- **Quick taps.** Five runs in tablet mode: 100 taps held 0.1 s and 0.3 s apart (twice), 100 held 0.02 s and 0.1 s
+  apart, and 150 held 0.005 s and 0.05 s apart (twice). Every tap left its dot and no other pixel of the area turned
+  black. The mouse-steps column is three such runs (100, 100 and 150 taps) taken with the same relay right after it
+  was restarted, when the guest's driver had not yet asked for pen reports again.
+- **Also tried, once each, with nothing kept but the picture:** the button held for 5 seconds and then dragged in 70
+  small steps drew one line from the start pixel to the end pixel; a right click on a colour in Paint set the
+  background colour, as a right click does; inside the game the pointer was read at 10 of 10 places asked for, six
+  taps on its on-screen keyboard typed the six letters, and six more on its back key erased them. A double click on
+  the game's icon started it at the second try; the first came just as another window opened, and whether that is
+  why it did nothing was not looked into.
+
+So in these runs tablet mode was as accurate as the mouse steps, not more. What it changes is that a move is one
+report instead of a walk in steps, and that the relay no longer depends on knowing where the guest's pointer is.
+
+### The part of the tablet
+
+A tablet reports the pen's place in its own units, and the guest's driver decides which part of the tablet covers the
+screen. The relay has to know that part (`SMOOTH_TABLET_AREA`) to turn a pixel into a place on the tablet.
+
+- **First value:** from two earlier trials with a stand-in tablet: `167.8,162.3,4873.9,3613.4`. With it, 26 of 30
+  moves landed on target and 4 landed one pixel too high. All four had a target in the top 55 rows of the screen.
+  (Run `tablet-first-area` in the readings file.)
+- **Second value:** every reading taken up to then, 76 per axis, fits a driver that cuts the pen's place down to a whole
+  pixel when the area is `167.9,166.1,4872.9,3613.0`. The ranges that fit all of them are narrow: the top edge
+  between 165.95 and 166.25, the left edge between 165.5 and 169.75.
+- **With the second value:** 60 of 60 moves on target. It is the relay's default.
+
+`--tablet-area` does a simpler sum for another driver: it fits a straight line through where the moves landed and
+prints the area that would have put them on target. For the first run above it printed `167.8,163.9,4873.9,3612.4`.
+
+### Two habits of the driver
+
+Both were found on Wacom's Windows 95 driver 2.50, and both are why the relay sends more than one report for a tap.
+
+**A press that comes with a jump is taken at the old place.** When one report says "the pen is now there, and its tip
+is down", the driver presses at the place the pen had before. So the relay first reports the pen at the new place
+with the buttons as they were, and then with the buttons as they are now. This was seen in the first trials with the
+stand-in tablet; no readings of it were kept.
+
+**Now and then a report has no effect.** The first build sent three reports for a tap, each once and at least 12 ms
+after the one before, and 5 quick taps of 550 left no dot. Never a dot in a wrong place, never a line. To find out why, a one-off script took the relay's
+place on the serial socket and sent taps with different pauses between the report that shows the pen at the new place
+and the report that presses it:
+
+| Pause before the press | Taps that left no dot |
+|---|---|
+| 4 ms | 27 of 100 |
+| 8 ms | 5 of 100 |
+| 12 ms | 1 of 200 |
+| 16 ms | 2 of 400 |
+| 20 ms | 0 of 700 |
+| 30 ms | 0 of 700, and one stray line: most likely a release that had no effect |
+| 50 ms | 0 of 100 |
+
+(In the larger runs at 16, 20 and 30 ms, 300 taps each, the release followed the press after the same pause.)
+
+So a report that follows another closely is more likely to be lost, and a longer pause makes it rare, not impossible.
+A real tablet sends its report again and again, many times a second, so one lost report never mattered to this
+driver. The relay now does a little of the same: each state that a press or release depends on goes out twice, 20 ms
+apart. Sent that way by the one-off script, 1,500 taps left 1,500 dots and no other mark (300 with 12 ms between
+reports, 900 with 20 ms, 300 with 30 ms).
+
+Two other ideas were tried and dropped. Sending the press three times in one go lost no tap but drew stray lines.
+Padding each report with filler bytes, to make the guest read more slowly, lost nearly every tap.
+
+That one-off script, the 550 taps of the first build and the pauses in the table are not in the readings file: they
+were counted by a script that is not in this repository, and only its totals were kept. The quick taps in the
+results table above are the recorded check of the finished relay.
+
+Where the reports are lost (QEMU's emulated serial port, Windows, or the driver) was not found out.
 
 ## What this shows, and what it does not
 
@@ -140,6 +254,9 @@ target out of 30:
 - **Not measured:** other guest systems, other QEMU versions, hardware virtualisation (KVM), the right and middle
   buttons, the wheel, double clicks, and a hand on a touch screen. By hand the pointer was "much better" with the relay,
   which is an impression, not a reading.
+- **Tablet mode has the same limits and a few of its own.** One driver, one screen size, a script as the only
+  viewer. The right button and a double click were each tried once and looked at, not measured. Whether the pointer
+  speed set in the guest matters in tablet mode was not tried.
 
 ## Repeat it on your own guest
 
@@ -149,6 +266,8 @@ python3 tools/measure_pointer.py --port 5910                          # through 
 python3 tools/measure_pointer.py --port 5911 --step 110 --gap 0.015   # try another step and gap
 python3 tools/measure_pointer.py --port 5910 --mode tap  --area 90,70,590,330    # presses the button
 python3 tools/measure_pointer.py --port 5910 --mode drag --area 90,70,590,330    # presses the button
+python3 tools/measure_pointer.py --port 5910 --mode quick --area 90,70,590,330 --count 100 --hold 0.02 --every 0.1
+python3 tools/measure_pointer.py --port 5910 --tablet-area 167.9,166.1,4872.9,3613.0   # tablet mode: check the area
 ```
 
 The plain mode needs a guest that draws the standard arrow pointer into the picture, the guest's pointer acceleration
@@ -156,7 +275,13 @@ off, and nobody else using the guest meanwhile. A run of 30 moves takes a few mi
 
 The tap and drag modes press the left button, so read the notes at the top of the script first. They need a paint
 program open in front in the guest, a tool that draws thin black marks on white, `--area` set to a rectangle of the
-screen well inside the white canvas, and the canvas cleared between runs.
+screen well inside the white canvas, and the canvas cleared between runs. `--mode quick` needs the same, with a tool
+that draws a single pixel for a tap.
+
+In tablet mode, run the plain moves with `--tablet-area` set to the relay's `SMOOTH_TABLET_AREA`. If the moves land
+off target by an amount that grows evenly across the screen, your guest's driver uses another part of the tablet, and
+the last summary line gives the value to set. Trust it only when the line before it reports a worst reading of 2
+pixels or less.
 
 If you try another guest, please send the summary lines (the ones that start with `#`) with and without the relay
 through the "Tested on" issue template.
@@ -172,6 +297,7 @@ the mode, which the script did not have yet.
 |---|---|
 | `2026-12-13-windows95-qemu11.tsv` | Plain moves: `direct`, `relay`, and the twelve step and gap trials (`step60_gap0.005` and so on) |
 | `2026-12-13-windows95-qemu11-taps-drags.tsv` | Taps and drags, each `direct` and `relay` |
+| `2026-12-13-windows95-qemu11-tablet.tsv` | Tablet mode: 60 plain moves, the 30 moves with the first area (`tablet-first-area`), 30 taps, 30 drags and five runs of quick taps, all `tablet`; then three runs of quick taps by mouse steps (`relay`) |
 
 Columns for plain moves: the label, the number of the move, the start and target asked for, the length of the move,
 where the pointer was read before and after (`found_start`, `landed`), and the error per axis.
@@ -179,3 +305,6 @@ where the pointer was read before and after (`found_start`, `landed`), and the e
 Columns for taps and drags: the label, the mode, the number, the start and target asked for, the length, the number of
 new black pixels (`mark_pixels`), where the mark says the button went down and came up, and the two errors. For a tap
 the release columns are empty and the last column holds a remark when the mark is a line (`mark is 127 wide`).
+
+Columns for quick taps: the label, the mode, the number of the tap, where it was sent, and whether that pixel turned
+black (`yes` or `no`).
