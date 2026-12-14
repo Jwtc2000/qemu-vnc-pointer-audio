@@ -576,6 +576,11 @@ that other users can write to.
 - The stretching in the Background stream was checked with a tone and with recordings, not yet by ear. While it pays
   time back the sound runs a few percent slower, and music with a steady beat may be heard to drag. Sound without
   any repeating shape (noise) is left alone until a second is owed.
+- The search for a slice to repeat looks at every fourth frame first, to stay quick (about 6 ms a try where looking
+  at every place took about 170 ms on the machine this was tried on). A sound that changes from each frame to the
+  next, such as hiss or a wave made of random values, can have a fitting slice that this search does not find. It
+  is then treated like noise: nothing is repeated until a second is owed. A made-up sound of low notes with
+  overtones, smooth from frame to frame as old guests' music is, was found every time.
 
 ## How this was built
 

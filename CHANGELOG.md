@@ -99,6 +99,9 @@ an impression, not a count. Open: one driver, one guest, one screen size.
      noise). The search takes about half as long again.
    - Sound that came in pieces shorter than 8 ms (1408 bytes) was never stretched, because a slice needs that much to
      fade into. Short pieces are now put together first.
+   - Left as it is, and written down under the README's Limits: the quick search for a slice looks at every fourth
+     frame first and so misses a fitting slice in a sound that changes from each frame to the next (tried: a wave of
+     random values, repeated). Looking at every place found it and took about 170 ms a try, against 6 ms.
 
 Open: step 7 has been checked with a tone and against recordings, not yet by ear.
 
