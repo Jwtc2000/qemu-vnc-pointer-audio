@@ -41,7 +41,7 @@ what is not is in `CREDITS.md`.
    `vnc_pointer_relay.py`, next to what was taken, because that file is often copied on its own. The list of what
    was taken was three entries short (how the driver's bytes are cut into commands, how a position is put into a
    report, and one number) and now has seven. A test keeps the notice in both places.
-9. **Seven cases off the usual path, found by two reviews of the pull request.** None is met with one viewer and a
+9. **Eight cases off the usual path, found by three reviews of the pull request.** None is met with one viewer and a
    guest that keeps reading, and none changes a recorded measurement.
    - When QEMU's connection ended at the moment a report was going out, the viewer that sent it was cut off. The
      socket is now closed with the tablet's lock held, and a closed socket counts as having nothing unread.
@@ -52,6 +52,8 @@ what is not is in `CREDITS.md`.
      now holds for a viewer that leaves while the guest is not reading, and for a press of which only the first of
      its two reports went out; after such a half-made report the mouse is also pushed into the corner again,
      because the pen may have moved the pointer.
+   - A socket file left at the tablet's path was replaced whenever a connection to it failed. Now only when the
+     connection is refused, which means nothing listens; any other failure is reported and the file left alone.
    - In the measurement script a quick tap could land under the pointer where it is parked while the picture is
      read, and was then counted as lost. No tap goes there now. The recorded runs had none within 32 pixels of it.
 

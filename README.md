@@ -466,7 +466,7 @@ root, as it does on Proxmox VE; elsewhere pick a folder and a user that fit your
 
     python3 -m unittest discover -s tests -v
 
-111 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+112 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |

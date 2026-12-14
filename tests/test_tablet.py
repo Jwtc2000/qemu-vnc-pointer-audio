@@ -590,6 +590,17 @@ class SocketFile(unittest.TestCase):
         # The check was a connection that came and went: the first tablet says both.
         self.assertTrue(wait_until(lambda: self.notes.call_count >= 2))
 
+    def test_a_socket_that_cannot_be_asked_is_left_alone(self):
+        left_behind = socket.socket(socket.AF_UNIX)
+        left_behind.bind(self.path)
+        left_behind.close()
+        # As for a socket of another user's program: it may well be listening.
+        refused = PermissionError(13, "Permission denied")
+        with mock.patch.object(socket.socket, "connect", side_effect=refused):
+            with self.assertRaises(SystemExit):
+                relay.Tablet(AREA, 0.0).listen(self.path)
+        self.assertTrue(stat.S_ISSOCK(os.stat(self.path).st_mode))
+
     def test_a_folder_that_is_not_there_is_reported(self):
         with self.assertRaises(SystemExit):
             relay.Tablet(AREA, 0.0).listen(os.path.join(self.path, "no", "such", "folder"))

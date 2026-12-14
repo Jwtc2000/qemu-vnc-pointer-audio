@@ -328,7 +328,7 @@ class Tablet:
 
         The socket file is for this user only (QEMU run by root, as on Proxmox VE, gets in too).
         A socket file that an earlier run left behind is replaced; one that something still
-        listens on is an error.
+        listens on is an error, and so is one that cannot be asked (it may be in use).
         """
         try:
             left_behind = stat.S_ISSOCK(os.stat(path).st_mode)
@@ -338,8 +338,11 @@ class Tablet:
             probe = socket.socket(socket.AF_UNIX)
             try:
                 probe.connect(path)
-            except OSError:
+            except ConnectionRefusedError:
+                # Nothing listens on it any more.
                 os.unlink(path)
+            except OSError as error:
+                sys.exit("vnc_pointer_relay: cannot tell if %s is in use: %s" % (path, error))
             else:
                 sys.exit("vnc_pointer_relay: something already listens on %s" % path)
             finally:
