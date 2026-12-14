@@ -38,7 +38,8 @@ what is not is in `CREDITS.md`.
    and are credited with its notice. The tests' report reader had followed the Linux kernel's driver too closely for
    a repository under the MIT licence; it was written again from the layout alone.
 
-Open: not yet tried by hand from a touch viewer. One driver, one guest, one screen size.
+Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
+an impression, not a count. Open: one driver, one guest, one screen size.
 
 ## Sound
 

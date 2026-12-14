@@ -428,7 +428,7 @@ The sound is passed on exactly as the guest plays it. There is no volume setting
 |---|---|---|---|---|
 | Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | through the relay 30 of 30 scripted moves, 30 of 30 taps and 29 of 30 drags on target; without it 6, 0 and 7 ([measurements](docs/measurements.md)); "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
 
-| The same guest with Wacom's PenPartner driver 2.50 on COM1 | 11, TCG | a script as the viewer; not yet a touch screen | tablet mode: 60 of 60 scripted moves, 30 of 30 taps, 29 of 30 drags and 600 of 600 quick taps on target ([measurements](docs/measurements.md#tablet-mode)); in the game, taps on its on-screen keyboard typed what was asked | not affected |
+| The same guest with Wacom's PenPartner driver 2.50 on COM1 | 11, TCG | a script as the viewer; by hand from a touch-screen VNC viewer for one session | tablet mode: 60 of 60 scripted moves, 30 of 30 taps, 29 of 30 drags and 600 of 600 quick taps on target ([measurements](docs/measurements.md#tablet-mode)); in the game, taps on its on-screen keyboard typed what was asked | not affected |
 
 Two things were tried without a real guest:
 
@@ -533,7 +533,8 @@ that other users can write to.
 - Pointer and key messages are delivered in order but a little late: 35 ms for each further step of a long move, so
   about 0.2 s for a jump across a 640-pixel screen.
 - Tablet mode was tried with one guest system (Windows 95), one driver (Wacom's PenPartner 2.50) and one screen size
-  (640x480), and so far only with a script as the viewer. Another driver may spread another part of the tablet over
+  (640x480): with a script as the viewer for the counts above, and by hand from a touch viewer for one session ("cursor
+  sync is perfect": an impression, not a count). Another driver may spread another part of the tablet over
   the screen (`SMOOTH_TABLET_AREA`) or have other habits than the two this one was found to have.
 - In tablet mode the middle button and the wheel are not passed on, a tap takes about 0.1 s to deliver, and after a
   restart of the relay the pointer goes by the mouse until the guest system is restarted.
