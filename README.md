@@ -192,8 +192,11 @@ movement sent is one pixel moved.
 ### Measured
 
 `tools/measure_pointer.py` sends a fixed list of pointer moves, taps and drags and reads the picture back over the same
-VNC connection to find what the guest really did with them. Windows 95 at 640x480, QEMU 11 in software emulation,
-pointer speed at its slowest, 30 of each, one run:
+VNC connection to find what the guest really did with them.
+
+Conditions: Windows 95 at 640x480, QEMU 11 in software emulation, pointer speed at its slowest, 30 of each, one run.
+The host was slowed on purpose: the two CPU cores that run the guest were held at 1.4 GHz in place of 3.5 GHz
+([why, and what it means for the numbers](docs/measurements.md#set-up)).
 
 | | Straight to QEMU | Through the relay |
 |---|---|---|
