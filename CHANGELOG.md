@@ -86,6 +86,15 @@ an impression, not a count. Open: one driver, one guest, one screen size.
    short, matching slice of the sound twice (see the README, "When the guest's sound pauses"). A silence goes into
    the sound only when more than 2 s are owed. Chunks that end in the middle of a frame are put together first.
 
+8. Two cases found by a review of the pull request, neither of them met with the game tried here (its sound is the
+   same on both sides and comes in pieces of 1816 bytes):
+   - Left and right were added up before two pieces of sound were compared. Sides that are each other's opposite add
+     up to silence, and any slice fits silence. The two sides are now compared apart. For sound that is the same on
+     both sides, or on one side only, what comes out is the same byte for byte as before (tried with a tone and with
+     noise). The search takes about half as long again.
+   - Sound that came in pieces shorter than 8 ms (1408 bytes) was never stretched, because a slice needs that much to
+     fade into. Short pieces are now put together first.
+
 Open: step 7 has been checked with a tone and against recordings, not yet by ear.
 
 ## Review before publication

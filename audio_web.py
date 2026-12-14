@@ -316,10 +316,14 @@ def fade(sound: bytes, up: bool) -> bytes:
     return values.tobytes()
 
 
-def mono(sound: bytes, step: int) -> List[int]:
-    """Left plus right of every step-th frame of 16-bit stereo sound."""
+def both(sound: bytes, step: int) -> List[int]:
+    """The left and the right sample of every step-th frame of 16-bit stereo sound, in a row.
+
+    The two sides are kept apart and not added up: sides that are each other's opposite would
+    add up to silence, and silence is like everything (see likeness).
+    """
     values = samples(sound, 2)
-    return [values[at] + values[at + 1] for at in range(0, len(values), 2 * step)]
+    return [values[at + side] for at in range(0, len(values), 2 * step) for side in (0, 1)]
 
 
 def likeness(one: List[int], other: List[int], energy: int) -> float:
@@ -357,7 +361,8 @@ class Pacer:
     back either: the clock starts again.
 
     feed(chunk, now) returns the bytes to send on. One chunk is always held back: a repeated
-    slice goes in before it, and a fade-out can be applied to it.
+    slice goes in before it, and a fade-out can be applied to it. Chunks shorter than BLEND
+    frames are put together first, so that there is always enough to fade a slice into.
     """
 
     # A chunk whose loudest sample is below this is silence: nothing is playing.
@@ -434,6 +439,11 @@ class Pacer:
             behind = 0
         owed = behind / RATE
         level = peak(chunk)
+        if 0 < len(self.held) < self.BLEND * FRAME:
+            # Too short to fade a repeated slice into: wait for more.
+            self.silent = self.silent + len(chunk) // FRAME if level < self.SILENT else 0
+            self.held += chunk
+            return b""
         out = self.held
         self.wait -= len(out) // FRAME
         if not out or owed <= self.BEHIND:
@@ -499,12 +509,12 @@ class Pacer:
         if len(self.held) < blend * FRAME or end < self.LONG + blend:
             return b""
         start = self.slice_start(end)
-        head = mono(self.held[:blend * FRAME], 1)
+        head = both(self.held[:blend * FRAME], 1)
         head_energy = sum(value * value for value in head)
         nearest = min(start + self.THIN, end - self.SHORT + 1)
         best = -2.0
         for first in range(max(start - self.THIN + 1, end - self.LONG), nearest):
-            again = mono(self.past[first * FRAME:(first + blend) * FRAME], 1)
+            again = both(self.past[first * FRAME:(first + blend) * FRAME], 1)
             energy = head_energy + sum(value * value for value in again)
             score = likeness(head, again, energy)
             if score > best:
@@ -533,8 +543,8 @@ class Pacer:
         at the frames around the answer.
         """
         thin = self.THIN
-        head = mono(self.held[:self.BLEND * FRAME], thin)
-        past = mono(self.past, thin)
+        head = both(self.held[:self.BLEND * FRAME], thin)
+        past = both(self.past, thin)
         squares = [0]
         for value in past:
             squares.append(squares[-1] + value * value)
@@ -544,7 +554,8 @@ class Pacer:
         first = end - self.LONG
         first += -first % thin
         for start in range(first, end - self.SHORT + 1, thin):
-            at = start // thin
+            # Two numbers for each frame that is looked at: its left and its right sample.
+            at = 2 * (start // thin)
             energy = head_energy + squares[at + len(head)] - squares[at]
             score = likeness(head, past[at:at + len(head)], energy)
             if score > best:

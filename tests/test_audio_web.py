@@ -47,6 +47,16 @@ def tone(seconds: float, right: bool = True) -> bytes:
     return values.tobytes()
 
 
+def opposite(sound: bytes) -> bytes:
+    """The same sound with its right side turned over: left and right add up to nothing."""
+    values = audio_web.samples(sound, 2)
+    for at in range(1, len(values), 2):
+        values[at] = -values[at]
+    if sys.byteorder != "little":
+        values.byteswap()
+    return values.tobytes()
+
+
 def noise(seconds: float) -> bytes:
     """Loud noise, the same on both sides and the same every time."""
     random = Random(1)
@@ -163,6 +173,46 @@ class PacerTests(unittest.TestCase):
         self.assertLess(min(off, wave - off), 1.5)
         joined = side(sound[:cut] + piece + sound[cut:], False)
         self.assertLess(sharpest_bend(joined), 2 * BEND + 4)
+
+    def test_sides_that_are_each_others_opposite_are_not_taken_for_silence(self):
+        sound = opposite(tone(1))
+        cut = chunks_in(0.5)
+        play_sound(self.pacer, sound[:cut + CHUNK], 0.0)
+        piece = self.pacer.repeat(0.5)
+        frames = len(piece) // FRAME
+        self.assertGreaterEqual(frames, audio_web.Pacer.SHORT)
+        # Whole waves again. Added up, the two sides are silence, which any slice would fit.
+        wave = FRAMES / HERTZ
+        off = frames % wave
+        self.assertLess(min(off, wave - off), 1.5)
+        joined = sound[:cut] + piece + sound[cut:]
+        for right in (False, True):
+            self.assertLess(sharpest_bend(side(joined, right)), 2 * BEND + 4)
+            self.assertGreater(quietest_stretch(side(joined, right), FRAMES // 500), LEVEL // 4)
+
+    def test_small_chunks_pass_through_unchanged(self):
+        sound = tone(3)
+        out, _ = play_sound(self.pacer, sound, 100.0, 1024)
+        out += self.pacer.flush()
+        self.assertEqual(out, sound)
+        self.assertEqual(self.lines, [])
+
+    def test_a_stall_is_paid_back_when_the_sound_comes_in_small_chunks_too(self):
+        sound = tone(12)
+        # Chunks of 1024 bytes: shorter than what a repeated slice is faded into.
+        self.assertLess(1024, audio_web.Pacer.BLEND * FRAME)
+        cut = 1024 * 344
+        out, now = play_sound(self.pacer, sound[:cut], 0.0, 1024)
+        more, _ = play_sound(self.pacer, sound[cut:], now + 0.5, 1024)
+        out += more + self.pacer.flush()
+        added = (len(out) - len(sound)) / RATE
+        self.assertGreater(added, 0.5 - audio_web.Pacer.BEHIND - 0.03)
+        self.assertLess(added, 0.5)
+        left = side(out, False)
+        self.assertGreater(quietest_stretch(left, FRAMES // 500), LEVEL // 4)
+        self.assertLess(sharpest_bend(left), 2 * BEND + 4)
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("stretched by", self.lines[0])
 
     def test_sound_that_was_only_held_up_and_arrives_in_one_piece_is_left_alone(self):
         sound = tone(4)
