@@ -37,6 +37,10 @@ what is not is in `CREDITS.md`.
 7. **Licences checked before publication.** The few lines taken from QEMU's `wctablet.c` are under the MIT licence
    and are credited with its notice. The tests' report reader had followed the Linux kernel's driver too closely for
    a repository under the MIT licence; it was written again from the layout alone.
+8. **Checked once more against the originals.** The notice in `CREDITS.md` is QEMU's word for word. It is now also in
+   `vnc_pointer_relay.py`, next to what was taken, because that file is often copied on its own. The list of what
+   was taken was three entries short (how the driver's bytes are cut into commands, how a position is put into a
+   report, and one number) and now has seven. A test keeps the notice in both places.
 
 Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
 an impression, not a count. Open: one driver, one guest, one screen size.

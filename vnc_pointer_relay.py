@@ -40,10 +40,12 @@ a report unread for TABLET_PATIENCE seconds), pointer messages go to the mouse a
 
 Credit: giving an old guest a serial Wacom tablet is QEMU's idea ("-chardev wctablet",
 chardev/wctablet.c, by Anatoli Huseu1 and Gerd Hoffmann), and the driver in the guest is Wacom's.
-This is a separate implementation of the tablet's side that runs outside QEMU. What it answers
-to the driver's questions is taken from that file (MIT licence; its notice is in CREDITS.md).
-The layout of a pen report is Wacom's "protocol IV"; it was learned by reading that file and the
-Linux kernel's driver for these tablets, and no code of the kernel's is used here.
+This is a separate implementation of the tablet's side that runs outside QEMU. Taken from that
+file, which is under the MIT licence: what the tablet answers to the driver's questions, how the
+driver's bytes are cut into commands, and how a position is put into a pen report. Its notice is
+further down in this file, where those parts begin, and CREDITS.md lists them one by one. The
+layout of a pen report is Wacom's "protocol IV"; its button and pressure bits were learned by
+reading the Linux kernel's driver for these tablets, and no code of the kernel's is used here.
 
 Environment: SMOOTH_LISTEN (default 5910), SMOOTH_TARGET (default 5911), SMOOTH_STEP (110),
 SMOOTH_GAP (0.035), SMOOTH_MAX (viewers at once, 8). For tablet mode: SMOOTH_TABLET (path of the
@@ -107,6 +109,38 @@ QEMU_AUDIO = 1
 LEFT_BUTTON = 1
 RIGHT_BUTTON = 4
 
+# ---- Taken from QEMU's chardev/wctablet.c
+#
+# TABLET_MODEL, TABLET_LINE and the number in COMMAND_MAX are copied from that file.
+# answer_to_ts(), Tablet.heard(), Tablet.command() and the six position bytes of pen_report()
+# follow it (CREDITS.md says how, piece by piece). Nothing else in this file is from QEMU. That
+# file's own notice, which has to travel with what was taken:
+#
+#   QEMU Wacom Penpartner serial tablet emulation
+#
+#   Copyright (c) 2016 Anatoli Huseu1
+#   Copyright (c) 2016,17 Gerd Hoffmann
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy
+#   of this software and associated documentation files (the "Software"), to
+#   deal in the Software without restriction, including without limitation
+#   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+#   and/or sell copies of the Software, and to permit persons to whom the
+#   Software is furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in
+#   all copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+#   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+#   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+#   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+#   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM
+#   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+#   THE SOFTWARE.
+#
+# ---- End of QEMU's notice
+
 # What the pretend tablet says about itself when the guest's driver asks: its model (a Wacom
 # PenPartner) and its line settings. Both as QEMU's wctablet answers them.
 TABLET_MODEL = b"~#CT-0045R,V1.3-5,"
@@ -116,7 +150,8 @@ TABLET_LINE = b"96,N,8,0"
 TABLET_PATIENCE = 2.0
 # Seconds between two looks at whether the guest has read the report before.
 TABLET_POLL = 0.002
-# More than this from the guest's driver without the end of a command is thrown away.
+# More than this from the guest's driver without the end of a command is thrown away. The number
+# is the one QEMU's wctablet names as the longest command.
 COMMAND_MAX = 60
 
 # A part of the tablet's surface, in the tablet's own units: left, top, right, bottom.
@@ -200,6 +235,9 @@ def pen_report(x: int, y: int, tip: bool, side: bool) -> bytes:
     The pen is always reported as near the tablet. A tip that is not pressed is sent with the
     lowest pressure there is, a pressed one with the highest and as button 1; the side switch is
     button 2. Positions take 16 bits each, in the tablet's own units.
+
+    The start byte and the split of each position over three bytes (2 + 7 + 7 bits) are written
+    as QEMU's wctablet writes them. The button and pressure bits are not in that file.
     """
     x = min(max(x, 0), 0xFFFF)
     y = min(max(y, 0), 0xFFFF)
@@ -371,6 +409,7 @@ class Tablet:
         """Take in what the guest's driver sent, and act on every command that is complete.
 
         "~#" asks for the model and has no end of line. Every other command ends with one.
+        This way of cutting the bytes into commands follows QEMU's wctablet.
         """
         with self.lock:
             self.partial += data

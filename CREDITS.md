@@ -10,12 +10,12 @@ that builds on other people's work. It says plainly which parts those are.
 | The idea: give an old guest a Wacom tablet on its serial port, so that it learns where the pointer is | QEMU's. QEMU has had such a tablet built in since 2017 (`-chardev wctablet`) |
 | The driver inside the guest | Wacom's. It is not part of this repository |
 | The way a tablet and its driver talk to each other ("protocol IV") | Wacom's |
-| What the relay's tablet answers when the driver asks which tablet it is | Taken from QEMU's source file `chardev/wctablet.c` (MIT licence, notice below) |
+| What the relay's tablet answers to the driver's questions, how it cuts the driver's bytes into commands, and how it puts a position into a pen report | Taken from, or written after, QEMU's source file `chardev/wctablet.c` (MIT licence, notice below) |
 | A tablet that runs outside QEMU, inside the relay, and everything listed under "This repository's own" | This repository's |
 
 ## Borrowed
 
-### The idea, and four small pieces, from QEMU
+### The idea, and seven small pieces, from QEMU
 
 QEMU's own emulation of a Wacom PenPartner serial tablet is
 [`chardev/wctablet.c`](https://gitlab.com/qemu-project/qemu/-/blob/master/chardev/wctablet.c), written by Anatoli
@@ -26,13 +26,17 @@ outside QEMU. These pieces of `vnc_pointer_relay.py` come from that file:
 |---|---|---|
 | `TABLET_MODEL` | The text a PenPartner answers when asked for its model: `~#CT-0045R,V1.3-5,` | Copied |
 | `TABLET_LINE` | The text it answers when asked for its line settings: `96,N,8,0` | Copied |
+| `COMMAND_MAX` | The longest command the tablet waits for, 60 bytes | The number is copied |
 | `answer_to_ts()` | The seven bytes it answers to the command `TS`: three lines of arithmetic | Carried over from C to Python |
-| `Tablet.command()` | Which of the driver's commands the tablet acts on (`~#`, `RE`, `TS`, `ST`, `SP`), ignoring the rest | Follows that file |
+| `Tablet.heard()` | How the driver's bytes are cut into commands: `@` and line ends at the start are skipped, `~#` stands alone and is answered with the model, anything else runs to the end of its line | Follows that file |
+| `Tablet.command()` | Which of the driver's commands the tablet acts on (`RE`, `TS`, `ST`, `SP`), ignoring the rest | Follows that file |
+| `pen_report()`, its six position bytes | The start byte of a report, and each position split over three bytes (2 + 7 + 7 bits). That is the protocol's layout; QEMU's file writes it the same way | Follows that file. The button and pressure bits of a report are not in QEMU's file |
 
 The tests repeat the model text and one `TS` answer (`tests/fake_tablet_guest.py`, `tests/test_tablet.py`).
 
 That file carries its own licence notice, the MIT licence, which is also this repository's licence. The MIT licence
-asks that the notice travels with what was taken, so here it is in full:
+asks that the notice travels with what was taken. So it is in `vnc_pointer_relay.py` itself, where those pieces
+begin, so that a copy of that one file alone still carries it, and here in full:
 
 ```
 QEMU Wacom Penpartner serial tablet emulation
@@ -63,6 +67,11 @@ QEMU as a whole is under the GNU General Public License, version 2. Its `LICENSE
 their own licences and that each source file says which. This file's own notice is the one above, and nothing else
 of QEMU's was used.
 
+Checked on 14 December 2026 against QEMU's file as it stood on its `master` and `stable-11.1` branches (the two were
+the same): the notice word for word, and the relay's tablet code against that file line by line. Not taken from it:
+its longer text about the tablet's settings (the relay sends none), its sums for turning a screen position into
+tablet units, and the way it reports a pressed button.
+
 ### The driver, from Wacom
 
 Tablet mode needs a driver in the guest that understands a Wacom serial tablet. The one tried is Wacom's own driver
@@ -74,8 +83,9 @@ repository, and you have to get it yourself.
 To learn where each part of a pen report sits in its seven bytes, two programs that handle such reports were read:
 the QEMU file above, and the Linux kernel's driver for these tablets, `drivers/input/tablet/wacom_serial4.c`. That
 driver is under the GNU General Public License (version 2 or later), which does not allow its code in a repository
-under the MIT licence. None of it is here: `pen_report()` in the relay and the report reader in
-`tests/fake_tablet_guest.py` were written for this repository, from the layout alone.
+under the MIT licence. None of it is here. The kernel's driver reads pen reports; the relay writes them. The button
+and pressure bits of `pen_report()` in the relay, and the report reader in `tests/fake_tablet_guest.py` (a table of
+where each part of a report sits), were written for this repository from the layout alone.
 
 Both programs name the linuxwacom project's page on Wacom's serial protocol IV as their reference. That page was not
 read for this work.
@@ -103,5 +113,10 @@ read for this work.
 - Not that nothing like it exists. A search of GitHub for a stand-alone emulator of a Wacom serial tablet found none
   in December 2026. That is a search that found nothing, not proof.
 - Tried with one guest system, one driver and one screen size. See the README's [Limits](README.md#limits).
+
+## Names
+
+QEMU, Wacom, PenPartner and Windows 95 are named to say what this works with. This repository is not part of the
+QEMU project and has nothing to do with Wacom or Microsoft; those names belong to their owners.
 
 This page is a careful account, not legal advice.

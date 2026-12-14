@@ -287,9 +287,10 @@ anywhere on the screen is one jump. There are no steps and no push into the corn
 the relay no longer has to keep count of where the guest's pointer is.
 
 **What is borrowed.** The idea is QEMU's, which has had a tablet of this kind built in since 2017. The driver in the
-guest is Wacom's. What the tablet answers to that driver's questions is taken from QEMU's source. This repository's
-own part is a tablet that runs outside QEMU, inside the relay, and what it took to make Wacom's Windows 95 driver
-click in the right place every time. [CREDITS.md](CREDITS.md) lists it piece by piece.
+guest is Wacom's. What the tablet answers to that driver's questions, and a few lines around those answers, are taken
+from QEMU's source file for it, which is under the MIT licence. This repository's own part is a tablet that runs
+outside QEMU, inside the relay, and what it took to make Wacom's Windows 95 driver click in the right place every
+time. [CREDITS.md](CREDITS.md) lists it piece by piece.
 
 **Try QEMU's own tablet first.** It needs nothing from here: `-chardev wctablet,id=tablet -serial chardev:tablet`.
 With the one driver tried here it put the pointer in the right place and had the button the wrong way round. Other
@@ -465,7 +466,7 @@ root, as it does on Proxmox VE; elsewhere pick a folder and a user that fit your
 
     python3 -m unittest discover -s tests -v
 
-102 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+103 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |
@@ -475,7 +476,7 @@ is not installed.
 | `tests/test_audio_reader.py` | The sound reader against a pretend display that plays a known sound |
 | `tests/test_measure_pointer.py` | The measurement script against a pretend guest, with and without the 127-pixel limit, alone and through the relay |
 | `tests/test_tablet.py` | Tablet mode: the bytes of a pen report, the answers to the driver's questions, when the pen is used and when the mouse, the socket file, and the measurement script through the relay to a pretend guest with a tablet driver |
-| `tests/test_docs.py` | This documentation: links inside the repository lead somewhere, the settings tables give the scripts' real defaults, and the number of tests above is right |
+| `tests/test_docs.py` | This documentation: links inside the repository lead somewhere, the settings tables give the scripts' real defaults, the number of tests above is right, and the notice of the file that tablet mode borrows from is in the credits and in the relay, line for line |
 | `tests/test_style.py` | The code style: lines of at most 100 characters, one statement per line, a description and type hints on every function |
 
 The pretend guest (`tests/fake_vnc.py`) has a relative mouse that moves at most 127 pixels per message, which is the
@@ -567,8 +568,10 @@ the game had not shown; those fixes and their tests are in the history too.
 ## Licence
 
 MIT, see `LICENSE`. The story of how each part came to be is in `CHANGELOG.md`. Tablet mode uses a few lines from
-QEMU's `chardev/wctablet.c`, which carries the MIT licence too: [CREDITS.md](CREDITS.md) has its notice and says what
-is borrowed and what is not.
+QEMU's `chardev/wctablet.c`, which carries the MIT licence too: its notice is in `vnc_pointer_relay.py` and in
+[CREDITS.md](CREDITS.md), which says what is borrowed and what is not. The `lame` program and the driver in the guest
+are other people's programs under their own terms; neither is in this repository. This repository is not part of the
+QEMU project.
 
 ---
 

@@ -31,6 +31,8 @@ import fake_vnc
 # The part of the tablet the pretend driver spreads over the screen: left, top, right, bottom in
 # the tablet's units. Measured on the real driver at 640x480.
 AREA = (167.9, 166.1, 4872.9, 3613.0)
+# The model text of a PenPartner, as in QEMU's chardev/wctablet.c (MIT licence: its notice is in
+# vnc_pointer_relay.py and in CREDITS.md).
 MODEL = b"~#CT-0045R,V1.3-5,"
 # What a report says: x, y (tablet units), tip pressed, side switch pressed, pressure (0 to 255).
 Report = Tuple[int, int, bool, bool, int]
