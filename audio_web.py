@@ -3,8 +3,8 @@
 
 Listens on 127.0.0.1 only. Each listener gets its own run of qemu_vnc_audio.py (which asks QEMU's
 loopback display for the audio only and can send no keys or mouse events). Nothing is read from
-the request except its path and its Host header. The sound is passed on exactly as the guest plays
-it (no volume change).
+the request except its path and its Host header. The volume is never changed. The raw stream is the
+guest's sound as it comes; the MP3 stream also pays back the time the guest loses (see Pacer).
 
   /       the page (two ways to play: low delay, or an ordinary audio stream that keeps playing
           in the background)
@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import IO, Callable, List, Optional
+from typing import IO, Callable, List, Optional, Tuple
 
 PORT = int(os.environ.get("RETRO_WEB_PORT", "8610"))
 MAX = int(os.environ.get("RETRO_MAX", "3"))
@@ -316,76 +316,249 @@ def fade(sound: bytes, up: bool) -> bytes:
     return values.tobytes()
 
 
+def mono(sound: bytes, step: int) -> List[int]:
+    """Left plus right of every step-th frame of 16-bit stereo sound."""
+    values = samples(sound, 2)
+    return [values[at] + values[at + 1] for at in range(0, len(values), 2 * step)]
+
+
+def likeness(one: List[int], other: List[int], energy: int) -> float:
+    """How alike two pieces of sound are: 1 the same, 0 unrelated, below 0 opposite.
+
+    energy is the sum of the squares of both. A piece that has the right shape but another
+    loudness scores lower, so a soft slice is not taken for a loud one.
+    """
+    if energy == 0:
+        return 1.0
+    return 2 * sum(map(int.__mul__, one, other)) / energy
+
+
 class Pacer:
-    """Decides when lost time is paid back with silence.
+    """Pays back the time the guest loses, so that the listener's cushion lasts.
 
-    Measured: while the guest loads, its sound stops for 0.2 to 1 s and then goes on where it
-    stopped (nothing is lost, it is late for good): about 1.6 s in a minute of play. Sent as it
-    comes, that empties the player's cushion; filled at once, it cuts a hole into speech. So the
-    missing time is paid back only while nothing loud is playing (background level), faded out
-    and in, at most FILL_MAX seconds at a time, and speech is left whole unless more than FORCE
-    seconds are missing. After RESTART seconds without sound (the guest was silent or stopped:
-    QEMU sends nothing then) nothing is filled: the clock starts again.
+    Measured: while the guest is busy its sound stops for 0.2 to 1 s and then goes on where it
+    stopped (nothing is lost, it is late for good). Sent as it comes, that empties the player's
+    cushion. The time owed is paid back in the way that is heard least:
 
-    feed(chunk, now) returns the bytes to send on. One chunk is always held back so that a
-    fade-out can be applied to it.
+    - While nothing is playing (SILENT), the silence is made longer.
+    - While something is playing, a slice of 12 to 30 ms that was just sent is sent once more,
+      at a place where it fits the sound that follows (see repeat()), at most once every EVERY
+      seconds of sound. The sound runs a few percent slower until the time is paid back (7 to
+      8 % in the recordings this was tried on); nothing is cut out and there is no gap.
+      (Before, a silence went into the music as soon as only background music was playing:
+      heard as a hole.)
+    - Only when more than FORCE seconds are owed does a silence go into whatever is playing,
+      faded out and in, at most FILL_MAX seconds at a time.
+
+    Nothing is paid back before the sound has been late for SETTLE seconds: when QEMU itself
+    halts for a moment (measured: 0.23 s for a screenshot through its monitor), the missing
+    sound arrives in one piece right afterwards and nothing is owed. After RESTART seconds
+    without sound (the guest was silent or stopped: QEMU sends nothing then) nothing is paid
+    back either: the clock starts again.
+
+    feed(chunk, now) returns the bytes to send on. One chunk is always held back: a repeated
+    slice goes in before it, and a fade-out can be applied to it.
     """
 
-    # A chunk whose loudest sample is below this is background level.
-    QUIET = 3000
-    # This many background-level chunks in a row make a quiet passage.
-    QUIET_CHUNKS = 12
-    # Seconds that must be missing before a quiet passage is used to pay them back.
-    BEHIND = 0.25
-    # Seconds left unpaid, so that a fill never overshoots.
+    # A chunk whose loudest sample is below this is silence: nothing is playing.
+    SILENT = 32
+    # Seconds of silence in a row before lost time is paid back by making it longer.
+    SILENT_FOR = 0.12
+    # Seconds that must be owed before anything is paid back.
+    BEHIND = 0.15
+    # Seconds they must have been owed: sound that is only held up arrives within that time.
+    SETTLE = 0.2
+    # Seconds left unpaid by a silence, so that it never overshoots.
     KEEP = 0.05
-    # Seconds missing at which silence goes in whatever is playing.
+    # Seconds of sound between two repeated slices (they are about 20 ms long).
+    EVERY = 0.25
+    # Seconds of sound before another place is tried, after one where no slice fitted.
+    RETRY = 0.03
+    # How alike (see likeness) a slice must be to the sound that follows it.
+    LIKE = 0.6
+    # Seconds owed from which any slice that is not opposite will do, twice as often.
+    LATE = 1.0
+    # Seconds owed at which silence goes into whatever is playing.
     FORCE = 2.0
-    # The longest single fill, in seconds.
+    # The longest single silence, in seconds.
     FILL_MAX = 1.0
     # Seconds without sound after which the clock starts again instead.
     RESTART = 5.0
+    # Frames over which a repeated slice is faded in.
+    BLEND = SAMPLE_RATE * 8 // 1000
+    # The shortest and the longest slice, in frames.
+    SHORT = SAMPLE_RATE * 12 // 1000
+    LONG = SAMPLE_RATE * 30 // 1000
+    # Every THIN-th frame is looked at when the start of a slice is first searched for.
+    THIN = 4
 
     def __init__(self, log: Optional[Callable[[str], None]] = None) -> None:
-        """Start with nothing sent; log, if given, is called with a line for each fill."""
+        """Start with nothing sent; log, if given, is called with a line for each payment."""
         self.sent = 0
         self.started: Optional[float] = None
+        # When the sound was first found to be late, if it still is.
+        self.late_since: Optional[float] = None
         self.held = b""
-        self.quiet_run = 0
+        # Bytes at the end of a chunk that are not a whole frame yet.
+        self.rest = b""
+        # The last LONG + BLEND frames sent: where repeated slices are taken from.
+        self.past = b""
+        # Frames of silence in a row, up to and including the held chunk.
+        self.silent = 0
+        # Frames of sound still to pass before the next slice may be repeated.
+        self.wait = 0
+        # Slices repeated, and their frames, since the time owed was last paid back.
+        self.slices = 0
+        self.stretched = 0
         self.log = log
+
+    def say(self, line: str) -> None:
+        """Hand a line to the log, if there is one."""
+        if self.log:
+            self.log(line)
 
     def feed(self, chunk: bytes, now: float) -> bytes:
         """Take the next chunk of sound; return what should be sent on now."""
+        chunk = self.rest + chunk
+        whole = len(chunk) - len(chunk) % FRAME
+        self.rest = chunk[whole:]
+        chunk = chunk[:whole]
+        if not chunk:
+            return b""
         if self.started is None:
             self.started = now - len(chunk) / RATE
         behind = (now - self.started) * RATE - self.sent - len(self.held)
         if behind > RATE * self.RESTART:
-            # A long silence, not a stall: do not fill it, start the clock again.
+            # A long silence, not a stall: do not pay it back, start the clock again.
             self.started = now - (self.sent + len(self.held) + len(chunk)) / RATE
             behind = 0
+        owed = behind / RATE
         level = peak(chunk)
-        self.quiet_run = self.quiet_run + 1 if level < self.QUIET else 0
-        whole_frames = len(self.held) % FRAME == 0 and len(chunk) % FRAME == 0
-        overdue = behind > RATE * self.FORCE
-        quiet_passage = behind > RATE * self.BEHIND and self.quiet_run >= self.QUIET_CHUNKS
-        if self.held and whole_frames and (overdue or quiet_passage):
-            pad = int(min(behind - RATE * self.KEEP, RATE * self.FILL_MAX)) & ~3
-            if self.log:
-                self.log("filled %d ms (level %d)" % (pad * 1000 // RATE, level))
-            out = fade(self.held, False) + bytes(pad)
-            self.held = fade(chunk, True)
-            self.quiet_run = 0
-        else:
-            out = self.held
-            self.held = chunk
+        out = self.held
+        self.wait -= len(out) // FRAME
+        if not out or owed <= self.BEHIND:
+            self.late_since = None
+            self.paid()
+        elif self.late_since is None:
+            self.late_since = now
+        elif now - self.late_since >= self.SETTLE:
+            out, chunk = self.pay(out, chunk, owed)
+        self.silent = self.silent + len(chunk) // FRAME if level < self.SILENT else 0
+        self.held = chunk
         self.sent += len(out)
+        self.past = (self.past + out)[-(self.LONG + self.BLEND) * FRAME:]
         return out
 
+    def pay(self, out: bytes, chunk: bytes, owed: float) -> Tuple[bytes, bytes]:
+        """Pay back some of what is owed.
+
+        out is the chunk that was held back and chunk the one that has just come. Returns what
+        goes out now and the chunk to hold back, which are those two unless a silence is faded
+        into the sound.
+        """
+        if self.silent >= self.SILENT_FOR * SAMPLE_RATE:
+            pad = self.silence(owed)
+            self.say("filled %d ms while nothing was playing" % (pad * 1000 // RATE))
+            return out + bytes(pad), chunk
+        if owed > self.FORCE:
+            pad = self.silence(owed)
+            self.say("filled %d ms inside the sound: %.1f s were owed" % (pad * 1000 // RATE, owed))
+            return fade(out, False) + bytes(pad), fade(chunk, True)
+        if self.wait <= 0:
+            return self.repeat(owed) + out, chunk
+        return out, chunk
+
+    def silence(self, owed: float) -> int:
+        """The bytes of silence that pay back what is owed, FILL_MAX seconds at most."""
+        return int(min(owed - self.KEEP, self.FILL_MAX) * SAMPLE_RATE) * FRAME
+
+    def paid(self) -> None:
+        """Nothing is owed: if slices were repeated to get here, say how much in one line."""
+        if self.slices:
+            milliseconds = self.stretched * 1000 // SAMPLE_RATE
+            slices = "1 slice" if self.slices == 1 else "%d slices" % self.slices
+            self.say("stretched by %d ms (%s repeated)" % (milliseconds, slices))
+        self.slices = 0
+        self.stretched = 0
+
+    def repeat(self, owed: float) -> bytes:
+        """A slice of what was just sent, to be sent once more before the held chunk.
+
+        The slice ends where the sound sent so far ends, so the held chunk follows it exactly
+        as it followed the first time. Its start is searched for 12 to 30 ms back, where the
+        sound looks most like the start of the held chunk. Over its first BLEND frames the start
+        of the held chunk fades out and the slice fades in: the listener hears the sound go on
+        as if the held chunk had begun, and it turns into the slice without a step.
+
+        Returns b"" where no start is alike enough (LIKE; anything above 0 once LATE seconds
+        are owed) or there is not enough sound yet: better to try again a moment later.
+        """
+        blend = self.BLEND
+        end = len(self.past) // FRAME
+        self.wait = int(self.RETRY * SAMPLE_RATE)
+        if len(self.held) < blend * FRAME or end < self.LONG + blend:
+            return b""
+        start = self.slice_start(end)
+        head = mono(self.held[:blend * FRAME], 1)
+        head_energy = sum(value * value for value in head)
+        nearest = min(start + self.THIN, end - self.SHORT + 1)
+        best = -2.0
+        for first in range(max(start - self.THIN + 1, end - self.LONG), nearest):
+            again = mono(self.past[first * FRAME:(first + blend) * FRAME], 1)
+            energy = head_energy + sum(value * value for value in again)
+            score = likeness(head, again, energy)
+            if score > best:
+                best = score
+                start = first
+        late = owed > self.LATE
+        if best < (0.01 if late else self.LIKE):
+            return b""
+        fresh = samples(self.held[:blend * FRAME], 2)
+        again_both = samples(self.past[start * FRAME:(start + blend) * FRAME], 2)
+        for frame in range(blend):
+            share = (frame + 0.5) / blend
+            for at in (2 * frame, 2 * frame + 1):
+                fresh[at] = int(fresh[at] * (1 - share) + again_both[at] * share)
+        if sys.byteorder != "little":
+            fresh.byteswap()
+        self.wait = int(self.EVERY * SAMPLE_RATE / (2 if late else 1))
+        self.slices += 1
+        self.stretched += end - start
+        return fresh.tobytes() + self.past[(start + blend) * FRAME:]
+
+    def slice_start(self, end: int) -> int:
+        """The frame in self.past (which is end frames long) where a slice would start best.
+
+        A first search that looks at every THIN-th frame only; repeat() then looks closely
+        at the frames around the answer.
+        """
+        thin = self.THIN
+        head = mono(self.held[:self.BLEND * FRAME], thin)
+        past = mono(self.past, thin)
+        squares = [0]
+        for value in past:
+            squares.append(squares[-1] + value * value)
+        head_energy = sum(value * value for value in head)
+        best = -2.0
+        best_start = end - self.SHORT
+        first = end - self.LONG
+        first += -first % thin
+        for start in range(first, end - self.SHORT + 1, thin):
+            at = start // thin
+            energy = head_energy + squares[at + len(head)] - squares[at]
+            score = likeness(head, past[at:at + len(head)], energy)
+            if score > best:
+                best = score
+                best_start = start
+        return best_start
+
     def flush(self) -> bytes:
-        """Hand out the chunk that was held back, at the end of the stream."""
-        out = self.held
+        """Hand out what was held back, at the end of the stream."""
+        out = self.held + self.rest
         self.held = b""
+        self.rest = b""
         self.sent += len(out)
+        self.paid()
         return out
 
 

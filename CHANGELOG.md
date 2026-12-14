@@ -58,7 +58,25 @@ an impression, not a count. Open: one driver, one guest, one screen size.
 6. Recorded a minute of play: the guest pauses its sound 0.2 to 1 s while loading and resumes where it stopped. Lost
    time is now paid back only during quiet passages, with a fade.
 
-Open: step 6 has been checked against recordings, not yet by ear.
+7. "Cursor is perfect, sound still needs work." Recorded at the source again, with the game running:
+   - The page itself changes nothing: its MP3 stream sat a steady 3.00 s behind the source for over a minute, with
+     nothing put in or left out. The sound came at 99.8 % of real time; apart from the two moments where the music
+     ends and starts again, no wait between two pieces was longer than 14 ms.
+   - The game has a music volume of its own, and it stood at 5 of 8 steps. At the top step the music is about three
+     times as loud (10 dB) and speech is as before.
+   - The rule from step 6 took this game's music for a "quiet passage": its loudest sample was below the rule's
+     limit. So after every pause of the guest a silence was cut into the music within a second. Replayed with 15
+     pauses put in by hand, the old rule put a silence of 0.2 to 0.7 s into the music after each of them.
+   - Wrong turn: the first recordings showed a pause of 0.2 s at every tap. The taps were not the cause. Each pause
+     came from the screenshot taken through QEMU's monitor to see what the tap had done. Such a pause loses no
+     time either: QEMU delivers the missing sound in one piece afterwards. The first version of the new rule paid
+     for it all the same (one slice for each screenshot); it now waits 0.2 s before paying anything back.
+
+   Lost time is now paid back by making a silence longer where there already is one, and otherwise by playing a
+   short, matching slice of the sound twice (see the README, "When the guest's sound pauses"). A silence goes into
+   the sound only when more than 2 s are owed. Chunks that end in the middle of a frame are put together first.
+
+Open: step 7 has been checked with a tone and against recordings, not yet by ear.
 
 ## Review before publication
 

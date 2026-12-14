@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import array
 import http.client
+import math
 import os
 import shutil
 import socket
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import time
 import unittest
+from random import Random
 from typing import Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,10 +22,62 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import audio_web  # noqa: E402
 
 RATE = audio_web.RATE
+FRAME = audio_web.FRAME
+FRAMES = audio_web.SAMPLE_RATE
 CHUNK = 4096
-# One chunk of loud sound (peak 16384) and one of background level (peak 16).
+# One chunk of loud sound (every sample 16384) and one of silence (every sample 16).
 LOUD = (b"\x00\x40" * 2) * (CHUNK // 4)
-SOFT = (b"\x10\x00" * 2) * (CHUNK // 4)
+SILENT = (b"\x10\x00" * 2) * (CHUNK // 4)
+# The loudest sample of the test tones, and how sharply such a tone bends at most from one
+# sample to the next two (a click bends far more sharply).
+LEVEL = 8000
+HERTZ = 440.0
+BEND = LEVEL * (2 * math.pi * HERTZ / FRAMES) ** 2
+
+
+def tone(seconds: float, right: bool = True) -> bytes:
+    """A 440 Hz tone as 16-bit stereo sound; with right=False the right side is silent."""
+    values = array.array("h")
+    for frame in range(int(seconds * FRAMES)):
+        value = int(LEVEL * math.sin(2 * math.pi * HERTZ * frame / FRAMES))
+        values.append(value)
+        values.append(value if right else 0)
+    if sys.byteorder != "little":
+        values.byteswap()
+    return values.tobytes()
+
+
+def noise(seconds: float) -> bytes:
+    """Loud noise, the same on both sides and the same every time."""
+    random = Random(1)
+    values = array.array("h")
+    for _ in range(int(seconds * FRAMES)):
+        value = random.randint(-LEVEL, LEVEL)
+        values.append(value)
+        values.append(value)
+    if sys.byteorder != "little":
+        values.byteswap()
+    return values.tobytes()
+
+
+def side(sound: bytes, right: bool) -> array.array[int]:
+    """The left or the right samples of 16-bit stereo sound."""
+    return audio_web.samples(sound, 2)[1 if right else 0::2]
+
+
+def sharpest_bend(values: array.array[int]) -> int:
+    """The largest change of direction between three samples in a row."""
+    return max(
+        abs(values[at + 1] - 2 * values[at] + values[at - 1]) for at in range(1, len(values) - 1)
+    )
+
+
+def quietest_stretch(values: array.array[int], frames: int) -> int:
+    """The loudest sample of the quietest stretch of that many frames."""
+    return min(
+        max(abs(value) for value in values[at:at + frames])
+        for at in range(0, len(values) - frames, frames)
+    )
 
 
 def play(pacer: audio_web.Pacer, chunk: bytes, seconds: float, now: float) -> Tuple[int, float]:
@@ -34,64 +89,173 @@ def play(pacer: audio_web.Pacer, chunk: bytes, seconds: float, now: float) -> Tu
     return out, now
 
 
+def play_sound(
+    pacer: audio_web.Pacer, sound: bytes, now: float, size: int = CHUNK
+) -> Tuple[bytes, float]:
+    """Feed a piece of sound at the speed it plays; return (what came out, the time)."""
+    out = b""
+    for at in range(0, len(sound), size):
+        chunk = sound[at:at + size]
+        now += len(chunk) / RATE
+        out += pacer.feed(chunk, now)
+    return out, now
+
+
 def chunks_in(seconds: float) -> int:
     """The bytes of sound that whole chunks make in that many seconds."""
     return int(seconds * RATE / CHUNK) * CHUNK
 
 
 class PacerTests(unittest.TestCase):
-    """When the Pacer pays lost time back with silence, and when it does not."""
+    """How the Pacer pays lost time back: by silence, by saying a slice twice, or not at all."""
 
     def setUp(self):
-        self.fills: List[str] = []
-        self.pacer = audio_web.Pacer(self.fills.append)
+        self.lines: List[str] = []
+        self.pacer = audio_web.Pacer(self.lines.append)
 
     def test_steady_sound_passes_through_unchanged(self):
-        out, _ = play(self.pacer, LOUD, 5, 100.0)
-        out += len(self.pacer.flush())
-        self.assertEqual(out, chunks_in(5))
-        self.assertEqual(self.fills, [])
+        sound = tone(5)
+        out, _ = play_sound(self.pacer, sound, 100.0)
+        out += self.pacer.flush()
+        self.assertEqual(out, sound)
+        self.assertEqual(self.lines, [])
 
-    def test_short_stall_inside_loud_sound_is_not_filled(self):
-        _, now = play(self.pacer, LOUD, 2, 0.0)
-        # The guest stops for 0.8 s, then carries on, still loud.
-        now += 0.8
-        play(self.pacer, LOUD, 3, now)
-        self.assertEqual(self.fills, [])
+    def test_a_stall_inside_a_tone_is_paid_back_without_a_silence_or_a_click(self):
+        sound = tone(12)
+        cut = chunks_in(2)
+        out, now = play_sound(self.pacer, sound[:cut], 0.0)
+        # The guest stops for half a second, then carries on where it stopped.
+        more, _ = play_sound(self.pacer, sound[cut:], now + 0.5)
+        out += more + self.pacer.flush()
+        added = (len(out) - len(sound)) / RATE
+        # All of it but the BEHIND seconds that are never paid back.
+        self.assertGreater(added, 0.5 - audio_web.Pacer.BEHIND - 0.03)
+        self.assertLess(added, 0.5)
+        left = side(out, False)
+        # Still one clean tone: never 2 ms without a loud sample, and no bend sharper than its own.
+        self.assertGreater(quietest_stretch(left, FRAMES // 500), LEVEL // 4)
+        self.assertLess(sharpest_bend(left), 2 * BEND + 4)
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("stretched by", self.lines[0])
 
-    def test_stall_is_paid_back_once_the_sound_is_quiet(self):
-        _, now = play(self.pacer, LOUD, 2, 0.0)
-        now += 0.8
-        _, now = play(self.pacer, LOUD, 1, now)
+    def test_the_time_is_paid_back_about_a_tenth_slower(self):
+        sound = tone(8)
+        cut = chunks_in(1)
+        _, now = play_sound(self.pacer, sound[:cut], 0.0)
         before = self.pacer.sent
-        play(self.pacer, SOFT, 1, now)
-        self.assertEqual(len(self.fills), 1)
-        # What went out beyond the second of quiet sound itself. One chunk is always held back.
-        extra = self.pacer.sent - before - chunks_in(1) + CHUNK
-        self.assertGreater(extra, 0.6 * RATE)
-        self.assertLess(extra, 0.9 * RATE)
+        # Two seconds of sound after a stall of half a second.
+        play_sound(self.pacer, sound[cut:cut + chunks_in(2)], now + 0.5)
+        added = (self.pacer.sent - before - chunks_in(2) + CHUNK) / RATE
+        self.assertGreater(added, 0.1)
+        self.assertLess(added, 0.3)
 
-    def test_fill_is_capped_and_forced_when_two_seconds_are_missing(self):
+    def test_a_repeated_slice_is_whole_waves_of_the_tone(self):
+        sound = tone(1)
+        cut = chunks_in(0.5)
+        play_sound(self.pacer, sound[:cut + CHUNK], 0.0)
+        # The chunk now held back is sound[cut:cut + CHUNK].
+        piece = self.pacer.repeat(0.5)
+        frames = len(piece) // FRAME
+        self.assertGreaterEqual(frames, audio_web.Pacer.SHORT)
+        self.assertLessEqual(frames, audio_web.Pacer.LONG)
+        wave = FRAMES / HERTZ
+        off = frames % wave
+        self.assertLess(min(off, wave - off), 1.5)
+        joined = side(sound[:cut] + piece + sound[cut:], False)
+        self.assertLess(sharpest_bend(joined), 2 * BEND + 4)
+
+    def test_sound_that_was_only_held_up_and_arrives_in_one_piece_is_left_alone(self):
+        sound = tone(4)
+        cut = chunks_in(2)
+        out, now = play_sound(self.pacer, sound[:cut], 0.0)
+        # Nothing comes for 0.25 s; then all of that sound at once, and the rest as it plays.
+        held_up = chunks_in(0.25)
+        now += held_up / RATE
+        for at in range(cut, cut + held_up, CHUNK):
+            out += self.pacer.feed(sound[at:at + CHUNK], now)
+        more, _ = play_sound(self.pacer, sound[cut + held_up:], now)
+        out += more + self.pacer.flush()
+        self.assertEqual(out, sound)
+        self.assertEqual(self.lines, [])
+
+    def test_noise_is_left_alone_until_a_second_is_owed(self):
+        sound = noise(9)
+        cut = chunks_in(1)
+        out, now = play_sound(self.pacer, sound[:cut], 0.0)
+        # Half a second owed: no slice of noise is like the noise that follows, so none is repeated.
+        more, now = play_sound(self.pacer, sound[cut:cut + chunks_in(3)], now + 0.5)
+        self.assertEqual(out + more, sound[:cut + chunks_in(3) - CHUNK])
+        # A second and a half owed: now a slice that is merely not opposite will do.
+        before = self.pacer.sent
+        rest = sound[cut + chunks_in(3):]
+        play_sound(self.pacer, rest, now + 1.0)
+        self.assertGreater(self.pacer.sent - before - len(rest), 0.3 * RATE)
+        self.assertEqual([line for line in self.lines if "filled" in line], [])
+
+    def test_a_stall_is_paid_back_in_one_piece_while_nothing_is_playing(self):
+        _, now = play(self.pacer, SILENT, 2, 0.0)
+        now += 0.8
+        before = self.pacer.sent
+        play(self.pacer, SILENT, 0.5, now)
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("while nothing was playing", self.lines[0])
+        # What went out beyond the chunks of silence themselves.
+        extra = self.pacer.sent - before - chunks_in(0.5)
+        self.assertGreater(extra, 0.7 * RATE)
+        self.assertLess(extra, 0.8 * RATE)
+
+    def test_silence_goes_into_the_sound_only_when_two_seconds_are_owed(self):
         _, now = play(self.pacer, LOUD, 1, 0.0)
         now += 3.0
         before = self.pacer.sent
-        self.pacer.feed(LOUD, now + CHUNK / RATE)
-        self.assertEqual(len(self.fills), 1)
-        # At most one second of silence at a time.
-        self.assertLessEqual(self.pacer.sent - before, RATE * 1.0 + 2 * CHUNK)
+        out = b""
+        # The sound has to stay late for a moment (SETTLE) first.
+        while not self.lines:
+            now += CHUNK / RATE
+            out = self.pacer.feed(LOUD, now)
+        self.assertLess(now, 1 + 3.0 + 0.3)
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("inside the sound", self.lines[0])
+        # At most one second of silence at a time, and the chunk before it is faded out.
+        self.assertLessEqual(self.pacer.sent - before, RATE * 1.0 + chunks_in(0.3))
+        self.assertEqual(out[len(out) - 8:], bytes(8))
+        self.assertLess(audio_web.peak(out[CHUNK - 8:CHUNK]), 200)
 
     def test_long_silence_is_not_filled_at_all(self):
         _, now = play(self.pacer, LOUD, 1, 0.0)
         # The guest plays nothing for an hour.
         now += 3600.0
         before = self.pacer.sent
-        play(self.pacer, SOFT, 2, now)
-        self.assertEqual(self.fills, [])
+        play(self.pacer, SILENT, 2, now)
+        self.assertEqual(self.lines, [])
         self.assertLess(self.pacer.sent - before, 2 * RATE + 2 * CHUNK)
 
-    def test_flush_hands_out_the_last_chunk(self):
-        self.assertEqual(self.pacer.feed(LOUD, 1.0), b"")
-        self.assertEqual(self.pacer.flush(), LOUD)
+    def test_left_stays_left_and_right_stays_right(self):
+        sound = tone(6, right=False)
+        cut = chunks_in(1)
+        out, now = play_sound(self.pacer, sound[:cut], 0.0)
+        more, _ = play_sound(self.pacer, sound[cut:], now + 0.4)
+        out += more + self.pacer.flush()
+        self.assertGreater(len(out), len(sound))
+        self.assertEqual(len(out) % FRAME, 0)
+        self.assertEqual(max(side(out, True)), 0)
+        self.assertEqual(min(side(out, True)), 0)
+
+    def test_chunks_that_end_inside_a_frame_are_put_together(self):
+        sound = tone(6, right=False)
+        cut = 4093 * 43
+        # Chunks of 4093 bytes: nearly all of them end in the middle of a frame.
+        out, now = play_sound(self.pacer, sound[:cut], 0.0, 4093)
+        more, _ = play_sound(self.pacer, sound[cut:], now + 0.4, 4093)
+        out += more + self.pacer.flush()
+        self.assertGreater(len(out), len(sound))
+        self.assertEqual(max(side(out, True)), 0)
+        self.assertEqual(min(side(out, True)), 0)
+        self.assertLess(sharpest_bend(side(out, False)), 2 * BEND + 4)
+
+    def test_flush_hands_out_the_last_chunk_and_the_bytes_of_an_unfinished_frame(self):
+        self.assertEqual(self.pacer.feed(LOUD + b"\x01\x02", 1.0), b"")
+        self.assertEqual(self.pacer.flush(), LOUD + b"\x01\x02")
         self.assertEqual(self.pacer.flush(), b"")
 
 

@@ -1,7 +1,8 @@
 # Credits: what is borrowed, and what is this repository's own
 
-This page is about [tablet mode](README.md#tablet-mode) of `vnc_pointer_relay.py`, the one part of this repository
-that builds on other people's work. It says plainly which parts those are.
+This page is mostly about [tablet mode](README.md#tablet-mode) of `vnc_pointer_relay.py`, the one part of this
+repository that carries other people's work. It says plainly which parts those are. One known technique that the
+sound page uses is named [further down](#a-known-technique-in-the-sound-page).
 
 ## In short
 
@@ -90,6 +91,16 @@ where each part of a report sits), were written for this repository from the lay
 Both programs name the linuxwacom project's page on Wacom's serial protocol IV as their reference. That page was not
 read for this work.
 
+### A known technique in the sound page
+
+The Background stream of `audio_web.py` pays lost time back by playing a short slice of the sound twice, at a place
+where the slice fits the sound that follows (`Pacer.repeat()`). Stretching sound by overlapping pieces where the
+waveforms are alike is a standard technique, known in the literature as waveform-similarity overlap-add (WSOLA). It
+is not this repository's invention.
+
+The code is: it was written for this repository from that general idea alone. No paper and no other program was read
+or used for it, so there is no notice to carry.
+
 ## This repository's own
 
 - **A tablet outside QEMU.** The relay plays the tablet itself, on a Unix socket that QEMU connects to as the guest's
@@ -104,6 +115,8 @@ read for this work.
 - **The part of the tablet that driver spreads over the screen**, measured on the real guest, and a way to measure
   it on another one (`tools/measure_pointer.py --tablet-area`).
 - **The tests**, with a pretend driver that behaves the way the real one was seen to behave.
+- **In the sound page:** when to stretch and when to make a silence longer instead, and doing it on a live stream one
+  chunk at a time. The stretching itself is the known technique named above.
 
 ## What is not claimed
 
