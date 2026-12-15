@@ -1,0 +1,147 @@
+name: upstream QEMU
+
+# Builds QEMU from its own source, at the newest release and at the head of its master branch,
+# and runs the two reproducers for the fault described under "Which side listens" in the
+# README. A run that passes means: the fault was seen where it is expected and nowhere else.
+# Started by hand, or by a push to the branch below that changes one of these files.
+on:
+  workflow_dispatch:
+  push:
+    branches: [upstream-qemu-check]
+    paths:
+      - .github/workflows/qemu-upstream.yml
+      - tools/qemu_fault_repro.sh
+      - tools/qemu_fault_steps.sh
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: qemu-upstream-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: QEMU ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The commits these two names stood for on 15 December 2026.
+          - name: 11.1.4, the newest release
+            ref: refs/tags/v11.1.4
+            commit: d82d183997549b1c62836a19621dad1cb48fbaf5
+            experiment: false
+          - name: master (11.2.0-rc4)
+            ref: refs/tags/v11.2.0-rc4
+            commit: 20c0565dea3cafee2ac9f1e9e28b4ee2b1df7746
+            experiment: true
+    env:
+      COMMIT: ${{ matrix.commit }}
+      REF: ${{ matrix.ref }}
+      QEMU: ${{ github.workspace }}/qemu/build/qemu-system-i386
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install what the build and the checks need
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential ninja-build \
+            pkg-config python3-venv libglib2.0-dev libpixman-1-dev libfdt-dev zlib1g-dev \
+            flex bison socat gdb strace
+      - name: Fetch QEMU's source at the pinned commit
+        run: |
+          # The commit must be what the name stands for in QEMU's own repository.
+          theirs=$(git ls-remote https://gitlab.com/qemu-project/qemu.git "$REF^{}" | cut -f1)
+          echo "QEMU's repository: $REF is $theirs"
+          test "$theirs" = "$COMMIT"
+          git init -q qemu
+          git -C qemu fetch -q --depth 1 https://gitlab.com/qemu-project/qemu.git "$COMMIT"
+          git -C qemu checkout -q FETCH_HEAD
+          test "$(git -C qemu rev-parse HEAD)" = "$COMMIT"
+          echo "version file: $(cat qemu/VERSION)"
+      - name: Build QEMU for PCs
+        run: |
+          mkdir qemu/build
+          cd qemu/build
+          ../configure --target-list=i386-softmmu --disable-docs --disable-tools \
+            --disable-guest-agent --disable-rust --disable-werror
+          ninja qemu-system-i386
+      - name: What was built, and on what
+        run: |
+          "$QEMU" --version
+          uname -srm
+          grep -m1 PRETTY_NAME /etc/os-release
+          echo "processors: $(nproc)"
+          echo "--- the two devices as this QEMU lists them:"
+          "$QEMU" -device help | grep -E '"(sb16|isa-fdc)"'
+          echo "--- accelerators:"
+          "$QEMU" -accel help
+      - name: The reproducer, all five cases, three times
+        run: |
+          for run in 1 2 3; do
+            echo "##### run $run"
+            sh tools/qemu_fault_repro.sh -q "$QEMU"
+          done
+      - name: The plain steps, with QEMU's trace points
+        run: |
+          set +e
+          bash tools/qemu_fault_steps.sh "$QEMU" sound
+          sound=$?
+          bash tools/qemu_fault_steps.sh "$QEMU" silent
+          silent=$?
+          echo "status with sound: $sound (1 expected); without: $silent (0 expected)"
+          test "$sound" = 1 && test "$silent" = 0
+      - name: This repository's own check
+        run: |
+          set +e
+          python3 tools/check_qemu_reconnect.py --qemu "$QEMU"
+          status=$?
+          echo "status: $status (1 expected: the fault was seen)"
+          test "$status" = 1
+      - name: Where the main thread is while it spins
+        run: |
+          HOLD=40 bash tools/qemu_fault_steps.sh "$QEMU" sound > held.txt 2>&1 &
+          for try in $(seq 1 60); do grep -q "process id" held.txt && break; sleep 1; done
+          cat held.txt
+          pid=$(sed -n "s/^QEMU's process id: \([0-9]*\).*/\1/p" held.txt)
+          test -n "$pid"
+          echo "--- system calls of the main thread in two seconds:"
+          sudo timeout -s INT 2 strace -c -p "$pid" 2>&1 | tail -n 12 || true
+          echo "--- three of them:"
+          sudo timeout -s INT 1 strace -p "$pid" 2>&1 | grep -m3 ppoll || true
+          for sample in 1 2 3 4 5; do
+            echo "--- main thread, sample $sample:"
+            sudo gdb -p "$pid" -batch -ex "thread 1" -ex "bt 16" 2>/dev/null | grep "^#" || true
+            sleep 0.3
+          done
+          wait
+      - name: The same five cases with KVM, where the machine has it
+        run: |
+          if [ ! -e /dev/kvm ]; then echo "no /dev/kvm here: not tried"; exit 0; fi
+          sudo chmod 666 /dev/kvm
+          set +e
+          sh tools/qemu_fault_repro.sh -q "$QEMU" -a kvm
+          echo "status with KVM: $? (0 = the same picture as with TCG)"
+      - name: "Experiment: the result's source at the main loop's own priority"
+        if: matrix.experiment
+        run: |
+          # Not a proposed fix: a test of the explanation. If the result is never taken because
+          # its source has idle priority, giving it the default priority must make it be taken.
+          cd qemu
+          sed -i 's|^\( *\)task->thread->completion = g_idle_source_new();|&\n\1g_source_set_priority(task->thread->completion, G_PRIORITY_DEFAULT);|' io/task.c
+          git diff
+          test "$(git diff --numstat | tr '\t' ' ')" = "1 0 io/task.c"
+          ninja -C build qemu-system-i386
+          cd ..
+          set +e
+          sh tools/qemu_fault_repro.sh -q "$QEMU" | tee experiment.txt
+          bash tools/qemu_fault_steps.sh "$QEMU" sound | tee -a experiment.txt
+          echo "--- with the change:"
+          grep -E "RESULT" experiment.txt
+          test "$(grep -c 'RESULT .*: healthy' experiment.txt)" = 5 && grep -q "^RESULT: healthy" experiment.txt
