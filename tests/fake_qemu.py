@@ -4,7 +4,8 @@ It takes the options that script gives a real QEMU and does the little the scrip
 offers a control socket that answers "query-chardev", it is one end of a serial line on a Unix
 socket (the end that connects or the end that listens, as its options say), and it sends the
 letter that the 512-byte program on its disk would send out of the serial port. Started paused
-(-S), it keeps the letter until it is told to go on ("cont"), as a real QEMU's guest would.
+(-S), it keeps the letter until it is told to go on ("cont"), and the letter is lost when nobody
+is on the serial line by then, as with a real QEMU.
 
 What it does when the other end of the serial line goes away is set by the environment variable
 FAKE_QEMU:
@@ -15,7 +16,8 @@ FAKE_QEMU:
                  say to connect again, it connects, never says that it is connected, and its
                  main thread works without a pause from then on
     stays-away   it does not connect again at all, and stays calm
-    ends         it says a line and ends at once, as a QEMU without the sound card does
+    ends         it creates its control socket, says a line and ends, as a QEMU without the
+                 sound card does
 
 With --version it prints one line and ends.
 """
@@ -78,6 +80,10 @@ class FakeQemu:
         self.running = threading.Event()
         if "-S" not in arguments:
             self.running.set()
+        # Set once the serial line has had its first connection.
+        self.met = threading.Event()
+        # Whether somebody was on the serial line when the guest was let run.
+        self.heard = True
         # Set when the main thread is to work without a pause.
         self.stuck = threading.Event()
 
@@ -101,7 +107,9 @@ class FakeQemu:
         for line in lines:
             reply: object = {}
             command = json.loads(line)["execute"]
-            if command == "cont":
+            if command == "cont" and not self.running.is_set():
+                # A connection that is being made at this moment still counts.
+                self.heard = self.met.wait(0.2)
                 self.running.set()
             if command == "query-chardev":
                 state = "" if self.connected else "disconnected:"
@@ -124,8 +132,10 @@ class FakeQemu:
                 self.connected = True
             if first:
                 # The guest's program sends its letter once, when the guest is let run.
+                self.met.set()
                 self.running.wait()
-                port.sendall(self.letter)
+                if self.heard:
+                    port.sendall(self.letter)
                 first = False
             while port.recv(4096):
                 pass
@@ -159,6 +169,9 @@ def main() -> int:
         return 0
     manner = os.environ.get("FAKE_QEMU", "")
     if manner == "ends":
+        left_behind = socket.socket(socket.AF_UNIX)
+        left_behind.bind(control_name(option(arguments, "-qmp")))
+        left_behind.listen(1)
         print("fake_qemu: 'sb16' is not a valid device model name", file=sys.stderr)
         return 1
     FakeQemu(arguments, manner).run()

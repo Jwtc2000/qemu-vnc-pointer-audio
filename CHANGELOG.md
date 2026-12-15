@@ -75,6 +75,14 @@ what is not is in `CREDITS.md`.
     second, as after a failed try. The check let QEMU run before the other end of its serial line was there, so the
     program's one letter could go out unheard and a healthy QEMU be reported as not checkable: QEMU now starts
     paused. And one test closed its socket file to everyone a moment after something could have connected to it.
+13. **Eight points from a second read of the same change,** all in the check and the documents, none in the relay.
+    A QEMU that cannot start (no such sound card, say) creates its control socket before it says so: the check
+    then gave its own guess for the reason and dropped QEMU's words; it now passes them on. An error on the way
+    could end the check with status 1, which is the status that means "fault seen"; everything that stops it is
+    now status 2. Ended from outside, it left its QEMU running; it now takes it along. The stand-in QEMU of the
+    tests was kinder than a real one in two places and could not have caught the fault of entry 12; now it can.
+    It needs QEMU 9.2 or newer, which is now said. One row of the readings said the healthy QEMU waited 12 to
+    13 ms on each of 145 calls a second, which cannot be: the saved trace has a wait on every second call.
 
 Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
 an impression, not a count. Open: one driver, one guest, one screen size.

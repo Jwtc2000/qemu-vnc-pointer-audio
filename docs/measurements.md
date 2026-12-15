@@ -256,7 +256,7 @@ itself was still running and answered its monitor.
 | | Healthy | After the relay's restart |
 |---|---|---|
 | QEMU's main thread, the part that looks after its devices and connections | 1 to 3 % of a processor core | 99.9 % |
-| How often that thread asked the system "is there anything for me?" (`strace`) | about 145 times a second, waiting 12 to 13 ms each time | about 9,700 times a second, never waiting |
+| How often that thread asked the system "is there anything for me?" (`strace`, two seconds each) | about 146 times a second, and every second time it waited, 9 to 13 ms | about 9,760 times a second, never waiting |
 | The tablet's serial line as QEMU's monitor shows it (`info chardev`) | connected | `disconnected:`, although the relay had taken QEMU's new connection |
 
 Pausing the guest and letting it go on changed nothing: the main thread stayed at 99.9 % with the guest paused. A
@@ -275,7 +275,7 @@ sound page); the second was the relay's restart and nothing else.
 To leave Windows and the relay out, `tools/check_qemu_reconnect.py` starts a QEMU with no guest system: its disk
 holds a 512-byte program that makes the Sound Blaster 16 play a block of memory over and over (or leaves the card
 alone), sends one letter out of the serial port and halts. The script is the other end of the serial socket. It
-hangs up, comes back or stays away, and four seconds later reads QEMU's state. Two runs gave the same picture;
+hangs up, comes back or stays away, and four seconds later reads QEMU's state. Three runs gave the same picture;
 where the main thread's share differed between them, the table has the range:
 
 | QEMU is told to | Sound | The other end | Serial line afterwards | Main thread |
@@ -326,8 +326,9 @@ driver.
 
     python3 tools/check_qemu_reconnect.py --qemu /usr/bin/qemu-system-i386
 
-It needs Linux and a QEMU for PCs with the `sb16` sound card, takes under a minute, and ends with status 1 when it
-saw the fault. Run it as an ordinary user; it listens only on Unix sockets in a temporary folder that it removes.
+It needs Linux and a QEMU for PCs, version 9.2 or newer (where the option `reconnect-ms` came in), with the `sb16`
+sound card. It takes under a minute and ends with status 1 when it saw the fault, 2 when it could not check. Run it
+as an ordinary user; it listens only on Unix sockets in a temporary folder that it removes.
 
 ## What this shows, and what it does not
 

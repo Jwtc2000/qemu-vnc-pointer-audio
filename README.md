@@ -46,8 +46,8 @@ independent: use either one alone, or both together.
 | | `audio_web.py` | Serves that sound as a web page: a low-delay player, and an MP3 stream that keeps playing while another app is in front |
 
 Three Python scripts, standard library only (the MP3 stream also needs the `lame` program). Nothing listens on a
-network address: the relay and the sound page bind to `127.0.0.1`. (In tablet mode the relay also listens on a Unix
-socket, which is a file on the same machine and not a port.)
+network address: the relay and the sound page bind to `127.0.0.1`. (In tablet mode QEMU and the relay also meet on a
+Unix socket, which is a file on the same machine and not a port.)
 
 ## Words used here
 
@@ -367,7 +367,9 @@ guest system:
     python3 tools/check_qemu_reconnect.py
 
 It starts a throw-away QEMU five times, takes the other end of its serial socket away, and prints for each of the
-wirings above whether QEMU connected again and how busy it was. It ends with status 1 when it saw the fault. The
+wirings above whether QEMU connected again and how busy it was. It ends with status 1 when it saw the fault, and
+with 2 when it could not check. It needs Linux and QEMU 9.2 or newer: an older QEMU does not know `reconnect-ms`
+under that name, and the script was not taught the old one. The
 readings from here, and what QEMU's source suggests as the reason, are in
 [docs/measurements.md](docs/measurements.md#a-qemu-fault-met-in-tablet-mode).
 
@@ -569,7 +571,7 @@ under it), not with a real QEMU and not with a hook script. Elsewhere pick a fol
 
     python3 -m unittest discover -s tests -v
 
-146 tests, standard library only, about two and a half minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+149 tests, standard library only, about two and a half minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |

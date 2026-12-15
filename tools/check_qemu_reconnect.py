@@ -20,11 +20,13 @@ line is connected and reads how much processor time QEMU's main thread uses.
     python3 tools/check_qemu_reconnect.py [--qemu PROGRAM]
 
 It prints one line per case and then says whether the fault was seen. It ends with status 0 when
-it was not seen, 1 when it was, and 2 when the check could not be run. Takes about a minute.
+it was not seen, 1 when it was, and 2 when the check could not be run. Takes under a minute.
 
-Needs Linux (it reads /proc) and a QEMU for PCs that has the sb16 sound card. Run it as an
-ordinary user. It listens on nothing but Unix sockets in a temporary folder of its own, which it
-removes; the QEMUs it started are ended.
+Needs Linux (it reads /proc) and a QEMU for PCs, version 9.2 or newer, that has the sb16 sound
+card. (9.2 is where the option "reconnect-ms" came in. An older QEMU refuses it; the script then
+says what QEMU said and ends with status 2.) Run it as an ordinary user. It listens on nothing but
+Unix sockets in a temporary folder of its own, which it removes; the QEMUs it started are ended,
+also when the script itself is ended from outside (SIGTERM) or with Ctrl-C.
 """
 from __future__ import annotations
 
@@ -32,12 +34,15 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Dict, IO, List, NamedTuple, Optional
+import traceback
+from types import FrameType
+from typing import Callable, Dict, IO, List, NamedTuple, Optional
 
 # Seconds a started QEMU gets to offer its control socket, and the guest program to send its letter.
 START_TIMEOUT = 30.0
@@ -188,9 +193,9 @@ class Control:
         raise CannotRun("QEMU does not list the serial socket")
 
     def close(self) -> None:
-        """Hang up."""
-        self.lines.close()
-        self.sock.close()
+        """Hang up. That QEMU has gone already, with a command still unsent, is no error."""
+        quietly(self.lines.close)
+        quietly(self.sock.close)
 
 
 def listen_at(path: str) -> socket.socket:
@@ -208,16 +213,33 @@ def wait_for_file(path: str, process: "subprocess.Popen[bytes]") -> None:
     deadline = time.monotonic() + START_TIMEOUT
     while not os.path.exists(path):
         if process.poll() is not None:
-            raise CannotRun("QEMU ended at once: %s" % said_by(process))
+            raise CannotRun("QEMU ended before it created %s" % os.path.basename(path))
         if time.monotonic() > deadline:
             raise CannotRun("QEMU did not create %s" % os.path.basename(path))
         time.sleep(0.05)
+
+
+def has_ended(process: "subprocess.Popen[bytes]") -> bool:
+    """Whether a QEMU has ended by itself; one that is just ending gets half a second for it."""
+    try:
+        process.wait(0.5)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
 
 
 def said_by(process: "subprocess.Popen[bytes]") -> str:
     """What an ended QEMU wrote to standard error, as one line."""
     assert process.stderr is not None
     return " ".join(process.stderr.read().decode("utf-8", "replace").split()) or "(nothing said)"
+
+
+def quietly(close: Callable[[], None]) -> None:
+    """Close something whose other end may be gone already, which is no error here."""
+    try:
+        close()
+    except OSError:
+        pass
 
 
 def other_end(path: str, listener: Optional[socket.socket], patience: float) -> socket.socket:
@@ -235,27 +257,34 @@ def other_end(path: str, listener: Optional[socket.socket], patience: float) -> 
 
 
 def run_case(qemu: str, case: Case, folder: str) -> Outcome:
-    """Start a QEMU for one case, take its serial line's other end away, and read the result."""
+    """Start a QEMU for one case, take its serial line's other end away, and read the result.
+
+    Whatever goes wrong on the way is passed on as CannotRun. When QEMU has ended by itself, what
+    it wrote is the reason given: a QEMU without the sound card, for one, creates its control
+    socket first and says so afterwards. The QEMU is ended before this returns, whichever way.
+    """
     path = os.path.join(folder, "line.sock")
     control_path = os.path.join(folder, "control.sock")
     image = os.path.join(folder, "boot.img")
-    for left in (path, control_path):
-        if os.path.exists(left):
-            os.unlink(left)
-    with open(image, "wb") as disk:
-        disk.write(boot_program(case.sound))
-        disk.truncate(1024 * 1024)
-    listener: Optional[socket.socket] = None if case.qemu_listens else listen_at(path)
-    process = subprocess.Popen(
-        [qemu, "-accel", "tcg", "-machine", "pc", "-m", "16", "-nodefaults", "-display", "none",
-         "-S", "-audiodev", "none,id=snd", "-device", "sb16,audiodev=snd",
-         "-drive", "file=%s,format=raw,if=ide" % image, "-boot", "c",
-         "-chardev", chardev_option(case, path), "-serial", "chardev:line",
-         "-qmp", "unix:%s,server=on,wait=off" % control_path],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    process: Optional["subprocess.Popen[bytes]"] = None
+    listener: Optional[socket.socket] = None
     control: Optional[Control] = None
     port: Optional[socket.socket] = None
     try:
+        for left in (path, control_path):
+            if os.path.exists(left):
+                os.unlink(left)
+        with open(image, "wb") as disk:
+            disk.write(boot_program(case.sound))
+            disk.truncate(1024 * 1024)
+        listener = None if case.qemu_listens else listen_at(path)
+        process = subprocess.Popen(
+            [qemu, "-accel", "tcg", "-machine", "pc", "-m", "16", "-nodefaults",
+             "-display", "none", "-S", "-audiodev", "none,id=snd", "-device", "sb16,audiodev=snd",
+             "-drive", "file=%s,format=raw,if=ide" % image, "-boot", "c",
+             "-chardev", chardev_option(case, path), "-serial", "chardev:line",
+             "-qmp", "unix:%s,server=on,wait=off" % control_path],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         wait_for_file(control_path, process)
         if case.qemu_listens:
             wait_for_file(path, process)
@@ -285,19 +314,25 @@ def run_case(qemu: str, case: Case, folder: str) -> Outcome:
         time.sleep(SETTLE)
         share = main_thread_share(process.pid, WATCH)
         return Outcome(control.line_connected(), share)
-    except (OSError, ValueError) as error:
+    except (CannotRun, OSError, ValueError) as error:
+        if process is not None and has_ended(process):
+            raise CannotRun("QEMU ended by itself (status %d): %s" % (
+                process.returncode, said_by(process)))
+        if isinstance(error, CannotRun):
+            raise
         raise CannotRun("%s: %s" % (type(error).__name__, error))
     finally:
+        if process is not None:
+            process.kill()
+            process.wait()
+            assert process.stderr is not None
+            process.stderr.close()
         if control is not None:
             control.close()
         if port is not None:
-            port.close()
+            quietly(port.close)
         if listener is not None:
-            listener.close()
-        process.kill()
-        process.wait()
-        assert process.stderr is not None
-        process.stderr.close()
+            quietly(listener.close)
 
 
 def fault_seen(case: Case, outcome: Outcome) -> bool:
@@ -344,8 +379,16 @@ def check(qemu: str) -> List[bool]:
     return seen
 
 
+def ended_from_outside(_number: int, _frame: Optional[FrameType]) -> None:
+    """On SIGTERM: leave by the usual way out, so that the QEMU and the folder are cleared up."""
+    sys.exit(2)
+
+
 def main() -> int:
-    """Read the options, run the check and say what it found."""
+    """Read the options, run the check and say what it found.
+
+    Status 1 means "the fault was seen" and nothing else: whatever stops the check is status 2.
+    """
     options = argparse.ArgumentParser(
         description="Check a QEMU for a fault that stops it when a serial socket's other end "
                     "goes away while the guest plays sound.")
@@ -353,11 +396,17 @@ def main() -> int:
         "--qemu", default="qemu-system-i386",
         help="the QEMU to check (default: qemu-system-i386 from the search path)")
     chosen = options.parse_args()
+    usual = signal.signal(signal.SIGTERM, ended_from_outside)
     try:
         seen = check(chosen.qemu)
-    except CannotRun as error:
+    except (CannotRun, OSError) as error:
         print("check_qemu_reconnect: %s" % error, file=sys.stderr)
         return 2
+    except Exception:
+        traceback.print_exc()
+        return 2
+    finally:
+        signal.signal(signal.SIGTERM, usual)
     if not any(seen):
         print("The fault was not seen with this QEMU.")
         return 0

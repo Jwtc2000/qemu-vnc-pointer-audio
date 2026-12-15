@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import contextlib
+import glob
 import io
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from typing import Any, List, Tuple
 from unittest import mock
@@ -23,6 +26,22 @@ import check_qemu_reconnect as checking  # noqa: E402
 # The cases of the check, by their place in its list.
 QUIET_RESTARTED, SOUND_RESTARTED, SOUND_GONE, ONCE_GONE, LISTENS_RESTARTED = range(5)
 MARK = "<- the fault"
+
+
+def processes_using(folder: str) -> List[int]:
+    """The processes, by number, that were started with a path in a folder on their command line."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % name, "rb") as line:
+                command = line.read()
+        except OSError:
+            continue
+        if folder.encode() in command:
+            found.append(int(name))
+    return found
 
 
 def commands_to(program: bytes, port: Tuple[int, int]) -> List[int]:
@@ -180,10 +199,56 @@ class AgainstAPretendQemu(unittest.TestCase):
         self.assertEqual(self.marked(lines), [QUIET_RESTARTED, SOUND_RESTARTED])
 
     def test_a_qemu_that_ends_at_once_cannot_be_checked_and_what_it_said_is_passed_on(self):
+        # Like a real one, the stand-in has created its control socket by the time it ends.
         status, lines, errors = self.check("ends")
         self.assertEqual(status, 2)
         self.assertEqual(len(lines), 1)
+        self.assertIn("QEMU ended by itself (status 1)", errors)
         self.assertIn("not a valid device model name", errors)
+
+    def test_whatever_stops_the_check_is_status_2_and_never_the_status_of_the_fault(self):
+        for error in (OSError("AF_UNIX path too long"), RuntimeError("unforeseen")):
+            with self.subTest(error=error):
+                with mock.patch.object(checking, "run_case", side_effect=error):
+                    status, _lines, errors = self.check("")
+                self.assertEqual(status, 2)
+                self.assertIn(str(error), errors)
+                self.assertEqual(os.listdir(self.scratch), [])
+
+    def test_a_qemu_that_dies_on_the_way_is_cleared_up_all_the_same(self):
+        really_ask = checking.Control.ask
+
+        def ask(control: Any, command: str) -> Any:
+            """Pass a command on, and end the QEMU under the check's feet at the last one."""
+            if command == "query-chardev":
+                self.started[-1].kill()
+                self.started[-1].wait()
+                time.sleep(0.1)
+            return really_ask(control, command)
+
+        with mock.patch.object(checking.Control, "ask", ask):
+            status, _lines, errors = self.check("")
+        self.assertEqual(status, 2)
+        self.assertIn("QEMU ended by itself (status -9)", errors)
+        self.assertEqual(os.listdir(self.scratch), [])
+
+    def test_ended_from_outside_it_takes_its_qemu_and_its_folder_with_it(self):
+        tool = os.path.join(HERE, "..", "tools", "check_qemu_reconnect.py")
+        environment = dict(os.environ, FAKE_QEMU="faulty", TMPDIR=self.scratch)
+        check = subprocess.Popen(
+            [sys.executable, tool, "--qemu", self.qemu], env=environment,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(check.wait)
+        self.addCleanup(check.kill)
+        deadline = time.monotonic() + 20
+        while not glob.glob(os.path.join(self.scratch, "*", "control.sock")):
+            self.assertLess(time.monotonic(), deadline, "the check started no QEMU")
+            time.sleep(0.02)
+        self.assertNotEqual(processes_using(self.scratch), [])
+        check.send_signal(signal.SIGTERM)
+        self.assertEqual(check.wait(20), 2)
+        self.assertEqual(os.listdir(self.scratch), [])
+        self.assertEqual(processes_using(self.scratch), [])
 
     def test_a_program_that_is_not_there_cannot_be_checked(self):
         status, lines, errors = self.check("", qemu=os.path.join(self.folder, "no-such-qemu"))

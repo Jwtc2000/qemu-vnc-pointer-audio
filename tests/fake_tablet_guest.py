@@ -58,15 +58,14 @@ PRESSURE_TOP_BIT = 0x80
 def listening(path: str) -> socket.socket:
     """A Unix socket that listens at path, as QEMU's does with server=on.
 
-    Like QEMU, it first removes a socket file that an earlier one left behind.
+    Like QEMU, it takes the place of a socket file that an earlier one left behind. It is made
+    under another name and moved to path once it listens, so that nobody finds it half-made
+    (there, but refusing connections).
     """
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
     listener = socket.socket(socket.AF_UNIX)
-    listener.bind(path)
+    listener.bind(path + ".new")
     listener.listen(1)
+    os.rename(path + ".new", path)
     return listener
 
 
