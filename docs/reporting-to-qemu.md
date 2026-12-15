@@ -34,8 +34,12 @@ gives for a report, both read on 15 December 2026.
 
 Everything below ran on 15 December 2026 on two builds of QEMU from the project's own source: version 11.1.4 (commit
 `d82d1839`) and 11.2.0-rc4 (commit `20c0565d`). The builds and the runs are the workflow
-[`qemu-upstream.yml`](../.github/workflows/qemu-upstream.yml), on a machine that GitHub provides. "Fault" in the
-table means: the connection or the migration never finishes, and QEMU's main thread keeps one processor core busy.
+[`qemu-upstream.yml`](../.github/workflows/qemu-upstream.yml), on machines that GitHub provides. The workflow ran
+several times that day while the report was being written, with the same picture each time. The table is from the
+runs made after the report's steps had their final form. The output quoted inside the report is from the run
+before those, on the machine that the report names under "Host environment". "Fault" in the table means: the
+connection or the migration does not finish in the time it is watched, and QEMU's main thread keeps one processor
+core busy.
 
 | Check | 11.1.4 | 11.2.0-rc4 |
 |---|---|---|
@@ -47,7 +51,7 @@ table means: the connection or the migration never finishes, and QEMU's main thr
 | Both of these with KVM, where the processor runs the guest itself, one run each | The same picture | The same picture |
 | This repository's first check ([`tools/check_qemu_reconnect.py`](../tools/check_qemu_reconnect.py)) | Fault seen in its two rows, healthy in its three others | The same |
 | A stuck QEMU kept for 40 s more, while `strace` and `gdb` looked at it | Still not connected, main thread still at 100 % | The same |
-| What its main thread does (`strace` for 2 s, `gdb` five times) | Asks the system "anything for me?" about 19,300 times a second without waiting; 5 of 5 samples are in that call | About 18,000 times a second; 5 of 5 |
+| What its main thread does (`strace` for 2 s, `gdb` five times) | Asks the system "anything for me?" without waiting, about 19,300 to 19,600 times a second; 5 of 5 samples are in that call | About 18,000 times a second on one machine and about 111,600 on another; 5 of 5 |
 | QEMU's own trace points, in each run where the socket was tried with sound (6 on each build) | 2 background connections started, 2 results handed to the main loop, 1 taken | The same |
 | The same for the migration with sound (5 on each build) | 1 started, 1 handed over, none taken | The same |
 | The experiment: one line of QEMU changed, then both scripts again | Not run | Healthy in all 4 cases of the report's steps and all 5 of the guest program |

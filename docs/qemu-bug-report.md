@@ -33,8 +33,9 @@ While an emulated Sound Blaster 16 is playing, QEMU's main loop does not take th
 a worker thread (`qio_task_run_in_thread()`). From the moment such a result is waiting, QEMU's main thread uses
 100 % of a host CPU. Two users of such tasks were tried, and both hang:
 
-- A client socket chardev with `reconnect-ms` whose peer went away is never connected again, although a new listener
-  is waiting. `info chardev` goes on saying `filename=disconnected:unix:line.sock`, and QEMU makes no further attempt.
+- A client socket chardev with `reconnect-ms` whose peer went away is not connected again while the playback lasts,
+  although a new listener is waiting. `info chardev` goes on saying `filename=disconnected:unix:line.sock`, and
+  QEMU makes no further attempt.
 - An outgoing migration (`migrate -d unix:...`) stays in the status `setup`.
 
 This does not pass by itself: 40 s later the chardev was still disconnected and the main thread still at 100 %. It
@@ -203,8 +204,8 @@ qio_task_thread_source_attach Task thread source attach task=0x55a9b2893890 sour
 
 The first task is the connection made at the start. The second is the first new attempt after the listener went
 away. Its worker thread has finished and has attached the source that carries its result, and
-`qio_task_thread_result` never follows. No third task had been started by then. Without the sound, QEMU was at its
-fourth task at the same point, and each of the four ended with `qio_task_thread_result`.
+`qio_task_thread_result` does not follow. No third task had been started by then. Without the sound, QEMU was at
+its fourth task at the same point, and each of the four ended with `qio_task_thread_result`.
 
 ### Where the main thread is
 
@@ -219,7 +220,8 @@ fourth task at the same point, and each of the four ended with `qio_task_thread_
   0.50    0.000914           4       193           write
 ```
 
-The calls look like this, with a timeout of zero:
+How many calls fit into the two seconds depends on the machine: a later run of the same build, on another host of
+the same kind, counted 223223. The calls look like this, with a timeout of zero:
 
 ```
 ppoll([{fd=3, events=POLLIN}, {fd=5, events=POLLIN}, {fd=6, events=POLLIN}, {fd=8, events=POLLIN}, {fd=9, events=POLLIN}], 5, {tv_sec=0, tv_nsec=0}, NULL, 8) = 0 (Timeout)

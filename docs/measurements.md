@@ -321,8 +321,8 @@ processors). Both builds have the fault.
 Two scripts were run on each. In the first, a 512-byte guest program plays the sound, as in the check above
 (`tools/qemu_fault_repro.sh`). In the second there is no guest program: the sound card is set playing from QEMU's
 monitor, which is how the report to the QEMU project does it (`tools/qemu_report_steps.sh`, which runs that
-report's steps as its page gives them). "Fault" means: never connected again, or never finished, and the main
-thread at 99 to 101 % of a processor core. "Healthy" means: connected or finished, and the main thread at 0 to 1 %.
+report's steps as its page gives them). "Fault" means: not connected again, or not finished, when the script
+looked some seconds later, and the main thread at 99 to 101 % of a processor core. "Healthy" means: connected or finished, and the main thread at 0 to 1 %.
 
 | Case | Sound | Runs on each build | 11.1.4 | 11.2.0-rc4 |
 |---|---|---|---|---|
@@ -354,7 +354,7 @@ The three tests of the explanation above:
 | Test | What it showed |
 |---|---|
 | The trace points | The result is handed over and not taken, as the third point says |
-| What the main thread does while it is stuck (`strace` for two seconds, `gdb` five times) | It asks the system "anything for me?" without waiting, about 19,300 times a second on 11.1.4 and about 18,000 on 11.2.0-rc4; all five samples on each build were inside that call. As the fourth point says |
+| What the main thread does while it is stuck (`strace` for two seconds, `gdb` five times) | It asks the system "anything for me?" without waiting, between about 18,000 and 112,000 times a second depending on the machine the run was given; all five samples of every reading were inside that call. As the fourth point says |
 | An experiment on 11.2.0-rc4: one line of QEMU changed, so that such a result counts as ordinary work and not as work for idle times | With the sound playing, QEMU connected again and the migration completed: healthy in all 4 cases from the monitor and all 5 with the guest program |
 
 The experiment is a test of the explanation. Whether that line is a safe repair for everything else in QEMU that

@@ -371,7 +371,7 @@ What was measured, on QEMU 11.1 on 14 and 15 December 2026:
 
 The fault was first met on a distribution's build of QEMU 11.1.3. It was then looked for, and found, in QEMU built
 from the QEMU project's own source: version 11.1.4, the newest release on 15 December 2026, and 11.2.0-rc4, the
-newest state of that source on the same day. Only the Sound Blaster 16 was tried as the sound card. This script
+head of its master branch on the same day. Only the Sound Blaster 16 was tried as the sound card. This script
 checks your QEMU, in under a minute and without a guest system:
 
     python3 tools/check_qemu_reconnect.py

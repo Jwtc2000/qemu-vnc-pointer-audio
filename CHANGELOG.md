@@ -91,10 +91,10 @@ what is not is in `CREDITS.md`.
     starts. Taps, drags and use by hand were not repeated with this wiring.
 15. **The fault looked for in QEMU's own source, and a report written** (15 December 2026). Until then it had been
     seen on one distribution's build of 11.1.3. Built from the QEMU project's source, the newest release (11.1.4)
-    and the newest state of the source (11.2.0-rc4) both have it: with the sound playing in 6 of 6 tries on each,
+    and the head of its master branch that day (11.2.0-rc4) both have it: with the sound playing in 6 of 6 tries on each,
     without it in none of 6. Three things were new. An outgoing migration hangs in the same way as the socket. The stuck state
     ends when the sound ends. And QEMU's own trace points show where it sticks: a result that a helper thread
-    hands to the main loop is never taken. One line of QEMU changed as an experiment made everything finish, which
+    hands to the main loop is not taken. One line of QEMU changed as an experiment made everything finish, which
     is what the explanation in `docs/measurements.md` predicts. The report follows the QEMU project's rules for
     reports (`docs/reporting-to-qemu.md`). Its steps need no disk image, and `tools/qemu_report_steps.sh` runs
     them as the report's page gives them, so the text that would be sent is the text that was tried. Not sent.
