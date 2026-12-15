@@ -83,8 +83,15 @@ what is not is in `CREDITS.md`.
     tests was kinder than a real one in two places and could not have caught the fault of entry 12; now it can.
     It needs QEMU 9.2 or newer, which is now said. One row of the readings said the healthy QEMU waited 12 to
     13 ms on each of 145 calls a second, which cannot be: the saved trace has a wait on every second call.
+14. **The new wiring on the real guest** (15 December 2026). With QEMU listening and the relay connecting, Wacom's
+    driver asked for pen reports at each of three starts of Windows, and 50 of 50 scripted moves landed on the
+    exact pixel. With the game playing music the relay was restarted twice, stopped for 30 seconds and killed
+    once: QEMU carried on each time, where the earlier wiring had stopped it at the first restart. Handing the
+    socket over by a script after each start of QEMU, until then tried with a stand-in only, worked at both
+    starts. Taps, drags and use by hand were not repeated with this wiring.
 
-Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
+Tablet mode was tried by hand from a touch viewer the evening it was first installed, with the relay as the side
+that listens: "cursor sync is perfect". That is one session and
 an impression, not a count. Open: one driver, one guest, one screen size.
 
 ## Sound
