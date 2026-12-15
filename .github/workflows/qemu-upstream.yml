@@ -75,13 +75,19 @@ jobs:
       - name: What was built, and on what
         run: |
           "$QEMU" --version
-          uname -srm
+          uname -a
           grep -m1 PRETTY_NAME /etc/os-release
           echo "processors: $(nproc)"
           echo "--- the two devices as this QEMU lists them:"
           "$QEMU" -device help | grep -E '"(sb16|isa-fdc)"'
           echo "--- accelerators:"
           "$QEMU" -accel help
+          # Newer QEMUs mark the types they treat as a security boundary. Shown so that a
+          # device without the mark can be told from a QEMU that prints no marks at all.
+          echo "--- devices this QEMU marks as secure: $("$QEMU" -device help | grep -ci secure || true)"
+          "$QEMU" -device help | grep -i secure | head -n 4 || true
+          echo "--- machine types (pc, q35, isapc) and their marks:"
+          "$QEMU" -machine help | grep -E '^(pc|q35|isapc) ' || true
       - name: The reproducer, all five cases, three times
         run: |
           for run in 1 2 3; do
