@@ -103,7 +103,7 @@ or used for it, so there is no notice to carry.
 
 ## This repository's own
 
-- **A tablet outside QEMU.** The relay plays the tablet itself, on a Unix socket that QEMU connects to as the guest's
+- **A tablet outside QEMU.** The relay plays the tablet itself, on a Unix socket that QEMU uses as the guest's
   serial port. It needs no change to QEMU.
 - **Going back to the mouse.** Until the guest's driver asks for pen reports, after it stops them, and when the guest
   stops reading its serial port, pointer messages go to the mouse in paced steps as before.
@@ -115,6 +115,12 @@ or used for it, so there is no notice to carry.
 - **The part of the tablet that driver spreads over the screen**, measured on the real guest, and a way to measure
   it on another one (`tools/measure_pointer.py --tablet-area`).
 - **The tests**, with a pretend driver that behaves the way the real one was seen to behave.
+- **A check for a fault in QEMU** that tablet mode ran into (`tools/check_qemu_reconnect.py`), and the 512-byte
+  program it starts QEMU with. The program is written for this check from the published port numbers and commands
+  of the PC and the Sound Blaster 16; no code was taken from anywhere. The fault is QEMU's. What is this
+  repository's is noticing it, a way to show it, and a wiring that avoids it; it is not fixed here, and the
+  account of its cause in [docs/measurements.md](docs/measurements.md#a-qemu-fault-met-in-tablet-mode) is a reading
+  of QEMU's source, not a finding of the QEMU project.
 - **In the sound page:** when to stretch and when to make a silence longer instead, and doing it on a live stream one
   chunk at a time. The stretching itself is the known technique named above.
 

@@ -14,6 +14,7 @@ optional tablet mode the same held without steps: 60 of 60 moves, 30 of 30 taps,
 - [Results](#results): [plain moves](#plain-moves), [taps and drags](#taps-and-drags), [step and gap](#step-and-gap)
 - [Tablet mode](#tablet-mode): [results](#results-in-tablet-mode), [the part of the tablet](#the-part-of-the-tablet),
   [two habits of the driver](#two-habits-of-the-driver)
+- [A QEMU fault met in tablet mode](#a-qemu-fault-met-in-tablet-mode)
 - [What this shows, and what it does not](#what-this-shows-and-what-it-does-not)
 - [Repeat it on your own guest](#repeat-it-on-your-own-guest)
 - [The readings files](#the-readings-files)
@@ -147,7 +148,7 @@ The relay's optional [tablet mode](../README.md#tablet-mode), measured on the sa
 | | |
 |---|---|
 | Guest | As in Set-up, plus Wacom's PenPartner driver for Windows 95, version 2.50, with the tablet on COM1 |
-| QEMU | As in Set-up, plus a serial port connected to the relay's socket (`-chardev socket,...,reconnect-ms=1000 -serial chardev:...`) |
+| QEMU | As in Set-up, plus a serial port connected to the relay's socket (`-chardev socket,...,reconnect-ms=1000 -serial chardev:...`). That is the wiring later found to run into [a fault in QEMU](#a-qemu-fault-met-in-tablet-mode); the README now shows the other one. Which side opens the socket changes nothing in what is sent over it |
 | Relay | `vnc_pointer_relay.py` with `SMOOTH_TABLET` set and its other settings at their defaults: pen reports 20 ms apart, each button state twice, the part of the tablet given below |
 | Viewer | The script only. No hand on a touch screen yet |
 | Runs | One of each line in the table below |
@@ -238,6 +239,96 @@ were counted by a script that is not in this repository, and only its totals wer
 results table above are the recorded check of the finished relay.
 
 Where the reports are lost (QEMU's emulated serial port, Windows, or the driver) was not found out.
+
+## A QEMU fault met in tablet mode
+
+Not a measurement of the pointer, but met while taking them, and the reason the relay can be the side that connects
+to the tablet's socket ([README](../README.md#which-side-listens)). Everything here was seen on one build of QEMU
+11.1 (11.1.3), on 14 and 15 December 2026.
+
+### What happened
+
+The guest was wired as in the table above: the relay listened on the socket, and QEMU connected to it and was told to
+connect again whenever the connection ended (`reconnect-ms=1000`). The relay was restarted while the guest's game
+played music. Windows stood still at once: the picture stayed as it was, and keys and pointer did nothing. QEMU
+itself was still running and answered its monitor.
+
+| | Healthy | After the relay's restart |
+|---|---|---|
+| QEMU's main thread, the part that looks after its devices and connections | 1 to 3 % of a processor core | 99.9 % |
+| How often that thread asked the system "is there anything for me?" (`strace`, two seconds each) | about 146 times a second, and every second time it waited, 9 to 13 ms | about 9,760 times a second, never waiting |
+| The tablet's serial line as QEMU's monitor shows it (`info chardev`) | connected | `disconnected:`, although the relay had taken QEMU's new connection |
+
+Pausing the guest and letting it go on changed nothing: the main thread stayed at 99.9 % with the guest paused. A
+reset of the guest (`system_reset`) ended it within two seconds, and so did stopping QEMU and starting it again.
+
+### When it happens
+
+| On the real guest | Tries | Result |
+|---|---|---|
+| Relay restarted while the game played music | 2 | Windows stood still, both times |
+| Relay restarted while Windows sat silent at its desktop | 2 | Nothing: QEMU connected again |
+
+The first of the two tries with music came with other changes at the same moment (a snapshot, and a restart of the
+sound page); the second was the relay's restart and nothing else.
+
+To leave Windows and the relay out, `tools/check_qemu_reconnect.py` starts a QEMU with no guest system: its disk
+holds a 512-byte program that makes the Sound Blaster 16 play a block of memory over and over (or leaves the card
+alone), sends one letter out of the serial port and halts. The script is the other end of the serial socket. It
+hangs up, comes back or stays away, and four seconds later reads QEMU's state. Three runs gave the same picture;
+where the main thread's share differed between them, the table has the range:
+
+| QEMU is told to | Sound | The other end | Serial line afterwards | Main thread |
+|---|---|---|---|---|
+| connect, and connect again | no | restarted | connected | 0 % |
+| connect, and connect again | yes | restarted | **not connected** | **100 %** |
+| connect, and connect again | yes | gone | not connected | **100 %** |
+| connect once | yes | gone | not connected | 1 to 2 % |
+| listen | yes | restarted | connected | 1 to 2 % |
+
+So it takes three things together: a QEMU that connects and is told to connect again, a sound card that is playing,
+and the other end going away. An earlier form of the same check, the evening before, gave the same picture.
+
+### Why, as far as QEMU's source goes
+
+This part is a reading of QEMU's source (branch `stable-11.1`) that fits every row above. It was not followed in a
+debugger, and it is not a finding of the QEMU project.
+
+- While the Sound Blaster plays, the part of QEMU that moves its sound data (`hw/dma/i8257.c`) keeps asking QEMU's
+  main loop to call it again "when idle".
+- The main loop counts such a waiting call as work that is ready each time it looks (`util/async.c`), so the things
+  it only does when nothing is ready never get their turn.
+- A connection that QEMU makes again is finished by one of those things (`io/task.c`). It stays unfinished: the
+  system has made the connection, QEMU never takes note of it.
+
+Why a QEMU that listens is spared was not read in the source (`io/net-listener.c`); that it is spared is what the
+table shows.
+
+### The relay as the side that connects
+
+With QEMU listening (`server=on,wait=off`) and the relay given `SMOOTH_TABLET_CONNECT`, against the same QEMU with
+the same 512-byte program playing sound. Two runs, the second with the relay as it is now; in both, every line came
+out as below and the main thread used 1 to 2 % of a processor core at every look:
+
+| What was done | Three seconds later |
+|---|---|
+| Relay started 2.5 s before QEMU | connected |
+| Relay stopped, three times | not connected |
+| Relay started again, three times | connected |
+| Relay killed and started again at once | connected |
+| QEMU killed and started again, the relay left running | connected |
+
+A QEMU that is killed leaves its socket file behind. The relay then reports `Connection refused` once and keeps
+trying, and the next QEMU replaces the file. Not yet tried this way: the real guest, with Windows 95 and Wacom's
+driver.
+
+### Repeat it on your own QEMU
+
+    python3 tools/check_qemu_reconnect.py --qemu /usr/bin/qemu-system-i386
+
+It needs Linux and a QEMU for PCs, version 9.2 or newer (where the option `reconnect-ms` came in), with the `sb16`
+sound card. It takes under a minute and ends with status 1 when it saw the fault, 2 when it could not check. Run it
+as an ordinary user; it listens only on Unix sockets in a temporary folder that it removes.
 
 ## What this shows, and what it does not
 

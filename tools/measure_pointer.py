@@ -40,7 +40,7 @@ into the corner in between, so a hundred take under a minute. Afterwards every p
 its dot or has not, and any other new black pixel is counted. They need the same paint program,
 with a tool that draws one pixel for a tap, and a canvas cleared before the run.
 
-With the relay in tablet mode (SMOOTH_TABLET) the same measurements apply. If the moves then land
+With the relay in tablet mode the same measurements apply. If the moves then land
 off target by an amount that grows evenly across the screen, the guest's tablet driver spreads a
 different part of the tablet over the screen than the relay assumes. Give the relay's current
 setting with --tablet-area and the summary ends with the SMOOTH_TABLET_AREA that fits this guest:
