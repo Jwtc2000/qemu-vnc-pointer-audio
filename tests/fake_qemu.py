@@ -3,7 +3,8 @@
 It takes the options that script gives a real QEMU and does the little the script looks at: it
 offers a control socket that answers "query-chardev", it is one end of a serial line on a Unix
 socket (the end that connects or the end that listens, as its options say), and it sends the
-letter that the 512-byte program on its disk would send out of the serial port.
+letter that the 512-byte program on its disk would send out of the serial port. Started paused
+(-S), it keeps the letter until it is told to go on ("cont"), as a real QEMU's guest would.
 
 What it does when the other end of the serial line goes away is set by the environment variable
 FAKE_QEMU:
@@ -73,6 +74,10 @@ class FakeQemu:
         self.control_path = control_name(option(arguments, "-qmp"))
         self.manner = manner
         self.connected = False
+        # Set while the guest runs: from the start, or with -S from the command "cont".
+        self.running = threading.Event()
+        if "-S" not in arguments:
+            self.running.set()
         # Set when the main thread is to work without a pause.
         self.stuck = threading.Event()
 
@@ -95,7 +100,10 @@ class FakeQemu:
         lines.flush()
         for line in lines:
             reply: object = {}
-            if json.loads(line)["execute"] == "query-chardev":
+            command = json.loads(line)["execute"]
+            if command == "cont":
+                self.running.set()
+            if command == "query-chardev":
                 state = "" if self.connected else "disconnected:"
                 reply = [{"label": "line", "filename": state + "unix:" + self.path}]
             lines.write(json.dumps({"return": reply}) + "\n")
@@ -109,11 +117,16 @@ class FakeQemu:
             listener.bind(self.path)
             listener.listen(1)
         faulty = self.manner == "faulty" and self.letter == PLAYING and self.again
+        first = True
         while True:
             port = self.meet(listener)
             if not self.stuck.is_set():
                 self.connected = True
+            if first:
+                # The guest's program sends its letter once, when the guest is let run.
+                self.running.wait()
                 port.sendall(self.letter)
+                first = False
             while port.recv(4096):
                 pass
             self.connected = False

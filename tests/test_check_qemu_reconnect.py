@@ -161,6 +161,13 @@ class AgainstAPretendQemu(unittest.TestCase):
             [" not connected " in line for line in lines[1:6]], [False, False, True, True, False])
         self.assertIn("not seen", lines[6])
 
+    def test_each_qemu_is_started_paused_so_that_its_letter_cannot_be_missed(self):
+        self.check("")
+        machines = [process.args for process in self.started if "--version" not in process.args]
+        self.assertEqual(len(machines), len(checking.CASES))
+        for arguments in machines:
+            self.assertIn("-S", arguments)
+
     def test_the_fault_is_seen_in_the_two_cases_that_have_it_and_the_way_out_is_named(self):
         status, lines, _errors = self.check("faulty")
         self.assertEqual(status, 1)

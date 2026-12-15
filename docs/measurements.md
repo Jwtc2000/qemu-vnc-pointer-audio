@@ -275,15 +275,16 @@ sound page); the second was the relay's restart and nothing else.
 To leave Windows and the relay out, `tools/check_qemu_reconnect.py` starts a QEMU with no guest system: its disk
 holds a 512-byte program that makes the Sound Blaster 16 play a block of memory over and over (or leaves the card
 alone), sends one letter out of the serial port and halts. The script is the other end of the serial socket. It
-hangs up, comes back or stays away, and four seconds later reads QEMU's state:
+hangs up, comes back or stays away, and four seconds later reads QEMU's state. Two runs gave the same picture;
+where the main thread's share differed between them, the table has the range:
 
 | QEMU is told to | Sound | The other end | Serial line afterwards | Main thread |
 |---|---|---|---|---|
 | connect, and connect again | no | restarted | connected | 0 % |
 | connect, and connect again | yes | restarted | **not connected** | **100 %** |
 | connect, and connect again | yes | gone | not connected | **100 %** |
-| connect once | yes | gone | not connected | 2 % |
-| listen | yes | restarted | connected | 2 % |
+| connect once | yes | gone | not connected | 1 to 2 % |
+| listen | yes | restarted | connected | 1 to 2 % |
 
 So it takes three things together: a QEMU that connects and is told to connect again, a sound card that is playing,
 and the other end going away. An earlier form of the same check, the evening before, gave the same picture.
@@ -306,15 +307,16 @@ table shows.
 ### The relay as the side that connects
 
 With QEMU listening (`server=on,wait=off`) and the relay given `SMOOTH_TABLET_CONNECT`, against the same QEMU with
-the same 512-byte program playing sound:
+the same 512-byte program playing sound. Two runs, the second with the relay as it is now; in both, every line came
+out as below and the main thread used 1 to 2 % of a processor core at every look:
 
-| What was done | Three seconds later | Main thread |
-|---|---|---|
-| Relay started 2.5 s before QEMU | connected | 1 % |
-| Relay stopped, three times | not connected | 1 to 2 % |
-| Relay started again, three times | connected | 2 % |
-| Relay killed and started again at once | connected | 1 % |
-| QEMU killed and started again, the relay left running | connected | 1 % |
+| What was done | Three seconds later |
+|---|---|
+| Relay started 2.5 s before QEMU | connected |
+| Relay stopped, three times | not connected |
+| Relay started again, three times | connected |
+| Relay killed and started again at once | connected |
+| QEMU killed and started again, the relay left running | connected |
 
 A QEMU that is killed leaves its socket file behind. The relay then reports `Connection refused` once and keeps
 trying, and the next QEMU replaces the file. Not yet tried this way: the real guest, with Windows 95 and Wacom's

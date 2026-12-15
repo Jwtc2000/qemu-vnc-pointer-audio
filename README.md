@@ -569,7 +569,7 @@ under it), not with a real QEMU and not with a hook script. Elsewhere pick a fol
 
     python3 -m unittest discover -s tests -v
 
-144 tests, standard library only, about two and a half minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+146 tests, standard library only, about two and a half minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |

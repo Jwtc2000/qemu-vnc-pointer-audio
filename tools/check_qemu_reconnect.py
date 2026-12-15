@@ -12,9 +12,10 @@ on your QEMU, without a guest system.
 What it does: for each of five cases it starts a throw-away QEMU (software emulation, 16 MB, no
 network, no display) whose only disk holds a 512-byte program. The program makes the emulated
 Sound Blaster 16 play (or not), sends one letter out of the serial port and halts. The script is
-the other end of that serial port. When the letter has arrived it hangs up, comes back or stays
-away, and a few seconds later asks QEMU whether the serial line is connected and reads how much
-processor time QEMU's main thread uses.
+the other end of that serial port. QEMU is started paused and let go once the two are connected,
+so the letter cannot go out before there is anyone to hear it. When the letter has arrived the
+script hangs up, comes back or stays away, and a few seconds later asks QEMU whether the serial
+line is connected and reads how much processor time QEMU's main thread uses.
 
     python3 tools/check_qemu_reconnect.py [--qemu PROGRAM]
 
@@ -247,7 +248,7 @@ def run_case(qemu: str, case: Case, folder: str) -> Outcome:
     listener: Optional[socket.socket] = None if case.qemu_listens else listen_at(path)
     process = subprocess.Popen(
         [qemu, "-accel", "tcg", "-machine", "pc", "-m", "16", "-nodefaults", "-display", "none",
-         "-audiodev", "none,id=snd", "-device", "sb16,audiodev=snd",
+         "-S", "-audiodev", "none,id=snd", "-device", "sb16,audiodev=snd",
          "-drive", "file=%s,format=raw,if=ide" % image, "-boot", "c",
          "-chardev", chardev_option(case, path), "-serial", "chardev:line",
          "-qmp", "unix:%s,server=on,wait=off" % control_path],
@@ -261,6 +262,8 @@ def run_case(qemu: str, case: Case, folder: str) -> Outcome:
         control = Control(control_path)
         port = other_end(path, listener, START_TIMEOUT)
         port.settimeout(START_TIMEOUT)
+        # QEMU was started paused (-S): only now does the guest program run and send its letter.
+        control.ask("cont")
         letter = port.recv(1)
         if letter != (PLAYING if case.sound else SILENT):
             raise CannotRun("the guest program did not report in (got %r)" % letter)

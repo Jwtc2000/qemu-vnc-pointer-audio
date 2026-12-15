@@ -403,6 +403,8 @@ class Tablet:
 
         While there is nothing to connect to (the virtual machine is not running, or its socket
         may not be opened yet) this tries again every TABLET_RETRY seconds and says why once.
+        It waits as long after a connection that ended, so that another end which takes every
+        connection and drops it at once is not tried without a pause.
         """
         said = ""
         while not self.closing.is_set():
@@ -416,10 +418,10 @@ class Tablet:
                     note("tablet: no connection to QEMU's socket %s yet (%s); trying again every"
                          " %g s" % (path, why, TABLET_RETRY))
                     said = why
-                self.closing.wait(TABLET_RETRY)
-                continue
-            said = ""
-            self.attend(port)
+            else:
+                said = ""
+                self.attend(port)
+            self.closing.wait(TABLET_RETRY)
 
     def attend(self, port: socket.socket) -> None:
         """Read what the guest's driver sends over one connection, until that connection ends."""

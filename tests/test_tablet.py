@@ -700,16 +700,36 @@ class QemuListens(WithTablet):
 
     @unittest.skipIf(os.geteuid() == 0, "root may open any socket file")
     def test_a_socket_it_may_not_open_yet_is_tried_until_it_may(self):
-        # As when QEMU runs as another user and its socket is handed over a moment later.
-        listener = listening(self.path)
+        # As when QEMU runs as another user and its socket is handed over a moment later. The
+        # file is closed to everyone before anything listens on it: a connection made in between
+        # would stay, whatever the file's mode says afterwards.
+        listener = socket.socket(socket.AF_UNIX)
         self.addCleanup(listener.close)
+        listener.bind(self.path)
         os.chmod(self.path, 0)
+        listener.listen(1)
         self.assertTrue(wait_until(lambda: "Permission denied" in self.noted()))
         time.sleep(0.1)
         self.assertIsNone(self.tablet.port)
         self.assertEqual(self.noted().count("Permission denied"), 1)
         os.chmod(self.path, 0o600)
         self.assertTrue(wait_until(lambda: self.tablet.port is not None))
+
+    def test_another_end_that_hangs_up_at_once_is_not_tried_without_a_pause(self):
+        listener = listening(self.path)
+        self.addCleanup(listener.close)
+        listener.settimeout(0.05)
+        taken = 0
+        until = time.monotonic() + 0.4
+        while time.monotonic() < until:
+            try:
+                listener.accept()[0].close()
+            except socket.timeout:
+                continue
+            taken += 1
+        # One try every 20 ms: about twenty in this time. Without a pause it is thousands.
+        self.assertGreater(taken, 3)
+        self.assertLess(taken, 40)
 
     def test_after_it_is_told_to_give_up_it_does_not_connect_again(self):
         self.tablet.closing.set()

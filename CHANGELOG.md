@@ -70,6 +70,11 @@ what is not is in `CREDITS.md`.
     card playing and no guest system: relay first, relay restarted three times, relay killed, QEMU killed, and the
     two were connected again each time. The README now shows this wiring; the older one (`SMOOTH_TABLET`) stays,
     with a warning. Not yet tried on the real guest.
+12. **Three findings of the review of that change.** The relay connected again at once after a connection ended, so
+    another end that takes every connection and drops it would have been tried without a pause: it now waits a
+    second, as after a failed try. The check let QEMU run before the other end of its serial line was there, so the
+    program's one letter could go out unheard and a healthy QEMU be reported as not checkable: QEMU now starts
+    paused. And one test closed its socket file to everyone a moment after something could have connected to it.
 
 Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
 an impression, not a count. Open: one driver, one guest, one screen size.
