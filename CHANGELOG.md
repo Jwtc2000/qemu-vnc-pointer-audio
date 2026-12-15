@@ -90,7 +90,8 @@ what is not is in `CREDITS.md`.
     socket over by a script after each start of QEMU, until then tried with a stand-in only, worked at both
     starts. Taps, drags and use by hand were not repeated with this wiring.
 
-Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
+Tablet mode was tried by hand from a touch viewer the evening it was first installed, with the relay as the side
+that listens: "cursor sync is perfect". That is one session and
 an impression, not a count. Open: one driver, one guest, one screen size.
 
 ## Sound

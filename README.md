@@ -413,7 +413,8 @@ One run each, 13 December 2026.
   whose readings were not kept). That is what the repeating is for.
 - In the game the relay was made for, taps on its on-screen keyboard typed the six letters asked for and erased them
   again. That was tried once, with a script as the viewer.
-- Not yet tried: a hand on a touch screen. Everything above was sent by a script.
+- Everything above was sent by a script. A hand on a touch screen was tried for one session only, which gave an
+  impression and no count (see [Tested with](#tested-with)).
 
 ### The tablet's settings
 
@@ -505,7 +506,7 @@ judged by ear yet.
 | Page answers "not served under that name" (421) | You reach it through a proxy or another name: add that name, with its port if it has one, to `RETRO_HOSTS` |
 | The two pointers drift again in the middle of a session | Either something else moved the guest pointer (a program in the guest, or a second viewer): reconnect to line them up. Or the viewer sent something the relay does not know and smoothing was switched off for that connection: the relay's output has a line saying what. Turn off viewer features such as remote resize, and reconnect |
 | Windows says "Tablet not found" when it starts | Wacom's driver looks for its tablet at every start. The relay was not running in tablet mode, or QEMU and the relay were not connected (the relay's output says `tablet: QEMU connected` when they are). Start the relay, then restart the guest system |
-| The relay's output says `tablet: no connection to QEMU's socket ... yet` | It says why, and keeps trying every second; nothing needs restarting. `No such file or directory`: QEMU is not running, or its `-chardev` names another path. `Permission denied`: the relay's user may not write to the file QEMU made: hand it over (Tablet mode, step 2). `Connection refused`: the file was left behind by a QEMU that has stopped |
+| The relay's output says `tablet: no connection to QEMU's socket ... yet` | It says why, and keeps trying every second; nothing needs restarting. `No such file or directory`: QEMU is not running, or its `-chardev` names another path. `Permission denied`: the relay's user may not write to the file QEMU made: hand it over (Tablet mode, step 2). `Connection refused`: the file was left behind by a QEMU that was killed |
 | The guest stands still, and QEMU keeps one processor core busy, after the relay stopped or was restarted | The QEMU fault described under [Which side listens](#which-side-listens). Reset the guest; what was open in it is lost. Then let QEMU be the side that listens |
 | In tablet mode the pointer is off by an amount that grows across the screen | The guest's driver spreads another part of the tablet over the screen than the relay assumes. Run `tools/measure_pointer.py` with `--tablet-area` and set `SMOOTH_TABLET_AREA` to what it prints |
 | The pointer moves in steps again after the relay was restarted | Expected: the guest's driver asks for pen reports once, when the guest system starts. Restart the guest system |
@@ -575,9 +576,9 @@ Whatever starts QEMU should do that; on Proxmox VE a hook script (a script that 
 stops) can, in its `post-start` phase. The relay needs no restart for it: it gets in within a second. This
 arrangement was tried with a stand-in for QEMU's socket (made by root, handed over as above, the relay restarted
 under it), and then with the real guest: a script did the two lines after each of two starts of QEMU, and the relay
-was connected within a second both times. A QEMU that is shut down in the ordinary way takes its socket file
-along; the relay then says once that there is nothing to connect to and keeps trying. Elsewhere pick a folder, a
-user and a group that fit your setup.
+was connected within a second both times. When QEMU was shut down in the ordinary way it took its socket file
+along (seen once); the relay then said once that there was nothing to connect to, and kept trying. Elsewhere pick
+a folder, a user and a group that fit your setup.
 
 ## Tests
 

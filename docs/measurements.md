@@ -150,7 +150,7 @@ The relay's optional [tablet mode](../README.md#tablet-mode), measured on the sa
 | Guest | As in Set-up, plus Wacom's PenPartner driver for Windows 95, version 2.50, with the tablet on COM1 |
 | QEMU | As in Set-up, plus a serial port connected to the relay's socket (`-chardev socket,...,reconnect-ms=1000 -serial chardev:...`). That is the wiring later found to run into [a fault in QEMU](#a-qemu-fault-met-in-tablet-mode); the README now shows the other one. Which side opens the socket changes nothing in what is sent over it |
 | Relay | `vnc_pointer_relay.py` with `SMOOTH_TABLET` set and its other settings at their defaults: pen reports 20 ms apart, each button state twice, the part of the tablet given below |
-| Viewer | The script only. No hand on a touch screen yet |
+| Viewer | The script only. A hand on a touch screen was tried afterwards, for one session: an impression, not a count |
 | Runs | One of each line in the table below |
 | Readings | [`measurements/2026-12-13-windows95-qemu11-tablet.tsv`](../measurements/2026-12-13-windows95-qemu11-tablet.tsv) |
 
@@ -323,27 +323,31 @@ trying, and the next QEMU replaces the file.
 
 Then the real guest was wired this way (15 December 2026: Windows 95 with Wacom's driver, QEMU 11.1, the relay
 running as a service), and the tries under "When it happens" were made again with the game playing music. Before
-anything was done, QEMU's main thread used 3 % of a processor core and the sound card raised 106 interrupts in
-five seconds (an interrupt is the card telling the processor that it has played a block and wants the next; QEMU's
-monitor counts them, `info irq`, line 5):
+anything was done, QEMU's main thread used 3 % of a processor core and the sound card raised 106 interrupts
+between two reads of QEMU's counter (`info irq`, line 5). An interrupt is the card telling the processor that it
+has played a block and wants the next. The two reads were about six and a half seconds apart, a wait of five
+seconds plus the time one read takes, and every row below was read the same way:
 
-| What was done to the relay | Main thread | Serial line (`info chardev`) | Sound card interrupts in 5 s | Windows |
+| What was done to the relay | Main thread | Serial line (`info chardev`) | Sound card interrupts between the two reads | Windows |
 |---|---|---|---|---|
 | Restarted | 4 % | connected | 106 | opened its Start menu at Ctrl+Esc |
 | Restarted again | 2 % | connected | 105 | the same |
 | Stopped (read while it was away) | 3 % | `disconnected:`, rightly | 107 | picture still changing |
-| Started again after 30 seconds away | 3 % | connected | 106 | opened its Start menu |
-| Killed; its service manager started it again 5 s later | 2 % | connected | 106 | opened its Start menu |
+| Started again after 30 seconds away | 3 % | connected | 106 | picture changing, so the check below could not tell |
+| Killed; its service manager started it again 5 s later | 2 % | connected | 106 | opened its Start menu (seen in the saved picture) |
 
-Each row was read within half a minute of the step. The relay reported QEMU's connection in the same second in
-which it was started, all four times. With the earlier wiring the first row alone had stopped QEMU, twice of twice.
-Nobody listened to the sound: that it went on is what the interrupt counts say.
+Each row was read within three quarters of a minute of the step. The relay reported QEMU's connection in the same
+second in which it was started, all four times. With the earlier wiring a restart of the relay had stopped QEMU in
+both tries (above, "When it happens"). Whether Windows opened its Start menu was told by comparing the picture
+before and after the key, which says nothing while the game is changing the picture by itself. After the last row
+Windows also opened its Shut Down window from the keyboard and restarted when told to. Nobody listened to the
+sound: that it went on is what the interrupt counts say.
 
 After a restart of the relay the guest's driver has to ask for pen reports again, which it does when Windows
 starts. Three starts of Windows with this wiring (QEMU started, Windows restarted inside the same QEMU, QEMU shut
 down and started again with the relay left running): the driver asked each time, and single jumps of the pointer
-landed on the exact pixel in 30 of 30, 12 of 12 and 8 of 8 moves (41 of the 50 longer than 127 pixels). Taps and
-drags were not repeated.
+landed on the exact pixel in 30 of 30, 12 of 12 and 8 of 8 moves (41 of the 50 longer than 127 pixels). Only the
+summary lines of these three runs were kept, not the readings move by move. Taps and drags were not repeated.
 
 A QEMU that is shut down in the ordinary way removes its socket file (seen once). With no file there the relay
 reported `No such file or directory` once and kept trying; it was connected within a second of QEMU's start, at
