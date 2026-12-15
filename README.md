@@ -383,7 +383,8 @@ The page from `audio_web.py` has two buttons:
   receives, and skips pieces when more than 0.6 s has piled up. A phone browser may silence it when the page is not in
   front.
 - **Background** is an ordinary MP3 stream that keeps playing behind other apps. It starts with a 3 s cushion of silence,
-  so it is at least 3 s behind. On a phone: start it, then switch to the viewer app.
+  so it is at least 3 s behind. On a phone: start it, then switch to the viewer app. When the guest's sound pauses,
+  this stream pays the time back so that the cushion lasts: see [When the guest's sound pauses](#when-the-guests-sound-pauses).
 
 Those delays are the page's own settings. Measured on the machine that runs QEMU, the page added under 10 ms to the raw
 stream and 2.98 s to the MP3 stream. The delay at the listener's ear (network, browser, the device's audio) was not measured.
@@ -400,7 +401,37 @@ Set through environment variables:
 | `RETRO_LAME` | found on the search path | Where the `lame` program is |
 | `RETRO_RELAY` | next to `audio_web.py` | Where `qemu_vnc_audio.py` is |
 
-The sound is passed on exactly as the guest plays it. There is no volume setting, on purpose (see `CHANGELOG.md`).
+The volume is never changed. There is no setting for it, on purpose (see `CHANGELOG.md`). The raw stream is the
+guest's sound exactly as it comes; the MP3 stream is the same sound with lost time paid back, as described next.
+
+### When the guest's sound pauses
+
+A guest that is busy (loading the next screen, for example) stops playing for a moment and then goes on where it
+stopped. Nothing is lost, but from then on the sound is late, and each pause uses up some of the Background stream's
+cushion. So the stream pays the time back, in the way that is heard least:
+
+| What is playing | How the time is paid back | Line in the page's output |
+|---|---|---|
+| Nothing (silence for 0.12 s or more) | The silence is made longer | `filled N ms while nothing was playing` |
+| Music, speech, anything else | A slice of 12 to 30 ms that was just played is played once more, at a place where it fits the sound that follows, at most every quarter of a second. The sound runs a few percent slower for some seconds. Nothing is cut out and there is no gap | `stretched by N ms (K slices repeated)` |
+| Anything, when more than 2 s are owed | A silence of at most 1 s, faded out and in | `filled N ms inside the sound` |
+
+Before this, a silence went into the music as soon as only quiet music was playing, which is heard as a hole in the
+music after every pause.
+
+Nothing is paid back until the sound has been late for 0.2 s. When QEMU itself halts for a moment (0.23 s here for a
+screenshot taken through its monitor), the missing sound arrives in one piece right afterwards and nothing is owed.
+
+Saying a matching slice twice is a known way to stretch sound without changing its pitch (in the literature:
+waveform-similarity overlap-add). The code that does it here is this repository's own: see [CREDITS.md](CREDITS.md).
+
+Checked so far: the tests feed a steady tone with a pause in it and require what comes out to be one clean tone,
+without a silence and without a click. The same was done with two recordings of the game tried here (one of music
+alone, run at two loudness levels, and one with speech in it), with 15 pauses of 0.25 to 0.6 s put in by hand over
+the three runs: 7 s owed in all, never more than 0.73 s at one time, no silence put into the sound, and the sharpest
+bend in the wave no sharper than in the recording (a click would be). While time was paid back the sound ran 7 to
+8 % slower. Those recordings are the game's own sound and are not in this repository. How it sounds has not been
+judged by ear yet.
 
 ## Troubleshooting
 
@@ -410,10 +441,11 @@ The sound is passed on exactly as the guest plays it. There is no volume setting
 | Pointer lands short now and then | Steps are still being lost, for example on a busy or slower machine: raise `SMOOTH_GAP` (try 0.05). A smaller `SMOOTH_STEP` did not help in the measurements here |
 | Pointer goes to the top left corner when you first move it | Intended, once per connection: that is how the relay learns where the guest pointer is. It takes under half a second on screens up to 1280x1024, longer on larger ones |
 | `qemu_vnc_audio.py --stats` hears nothing | QEMU sends no audio while the guest plays nothing. Play a sound in the guest first. Then check that the `-vnc` option carries `audiodev=` |
-| The music is very quiet | Some old games mix quiet music under full-volume speech (the one tried here does). Turn the device volume up; boosting it in the stream clips or pumps, which is why there is no setting for it |
+| The music is very quiet | Some old games mix quiet music under full-volume speech (the one tried here does). Look for a volume setting inside the game first: the one tried here has a music volume of its own, which stood at 5 of 8 steps; the top step made the music about three times as loud and left speech as it was. Otherwise turn the device volume up; boosting it in the stream clips or pumps, which is why there is no setting for it |
 | Sound stops when the phone switches apps | Use the **Background** button, not **Low delay** |
 | Sound is seconds behind the picture | Expected in Background mode (the cushion). Low delay mode is close to the picture but needs the page in front |
-| Short silences in the music | The guest pauses its sound while it loads. The Background stream pays that time back with silence during quiet passages and logs each one as `filled N ms` |
+| The music drags for a few seconds now and then | The guest paused its sound (it does while it is busy), and the Background stream is paying that time back by stretching: see [When the guest's sound pauses](#when-the-guests-sound-pauses). Each time is logged as `stretched by N ms` |
+| A silence in the middle of the sound | More than 2 s were owed at once (logged as `filled N ms inside the sound`): the guest stood still for that long, or the machine that runs the page could not keep up |
 | Background button says it could not start | `lame` is not installed on the server (the page answers 503 and says so), or set `RETRO_LAME` to where it is |
 | Page answers "busy" | `RETRO_MAX` listeners are connected already. A listener who left is noticed within a second or two |
 | Page answers "not served under that name" (421) | You reach it through a proxy or another name: add that name, with its port if it has one, to `RETRO_HOSTS` |
@@ -466,13 +498,13 @@ root, as it does on Proxmox VE; elsewhere pick a folder and a user that fit your
 
     python3 -m unittest discover -s tests -v
 
-112 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+121 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |
 |---|---|
 | `tests/test_relay.py` | The relay between a pretend viewer and a pretend display: the greeting in each protocol version, with and without a VNC password, then message by message |
-| `tests/test_audio_web.py` | The sound page's pacing of lost time, and the web server with a stand-in sound source |
+| `tests/test_audio_web.py` | How the sound page pays lost time back (a longer silence, a slice said twice, a tone that must come out clean, left and right kept apart), and the web server with a stand-in sound source |
 | `tests/test_audio_reader.py` | The sound reader against a pretend display that plays a known sound |
 | `tests/test_measure_pointer.py` | The measurement script against a pretend guest, with and without the 127-pixel limit, alone and through the relay |
 | `tests/test_tablet.py` | Tablet mode: the bytes of a pen report, the answers to the driver's questions, when the pen is used and when the mouse, the socket file, and the measurement script through the relay to a pretend guest with a tablet driver |
@@ -541,6 +573,14 @@ that other users can write to.
   restart of the relay the pointer goes by the mouse until the guest system is restarted.
 - Why Wacom's driver now and then acts as if a pen report had not come was not found out. With each button state
   sent twice, all 600 quick taps of the recorded runs left their dot; that is a count, not a guarantee.
+- The stretching in the Background stream was checked with a tone and with recordings, not yet by ear. While it pays
+  time back the sound runs a few percent slower, and music with a steady beat may be heard to drag. Sound without
+  any repeating shape (noise) is left alone until a second is owed.
+- The search for a slice to repeat looks at every fourth frame first, to stay quick (about 6 ms a try where looking
+  at every place took about 170 ms on the machine this was tried on). A sound that changes from each frame to the
+  next, such as hiss or a wave made of random values, can have a fitting slice that this search does not find. It
+  is then treated like noise: nothing is repeated until a second is owed. A made-up sound of low notes with
+  overtones, smooth from frame to frame as old guests' music is, was found every time.
 
 ## How this was built
 
