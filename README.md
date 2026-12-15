@@ -358,6 +358,11 @@ What was measured, on QEMU 11.1 on 14 and 15 December 2026:
 - **Without a guest system and without the relay:** the same, with a 512-byte program that makes QEMU's Sound
   Blaster 16 play and a script as the other end of the socket. So the cause is in QEMU and not in the relay or in
   Windows. A QEMU that listens, or one that connects only once, stayed healthy in the same check.
+- **On the real guest wired as shown above** (QEMU listens), while the game played music: the relay restarted twice,
+  stopped for 30 seconds and started again, and killed once. QEMU carried on each time. Its main thread used 2 to
+  4 % of a processor core, the relay was connected again in the second it was started, the sound card went on at
+  the same rate (by QEMU's own count: nobody was listening), and Windows went on reacting to keys
+  ([readings](docs/measurements.md#the-relay-as-the-side-that-connects)).
 - **The way out when it has happened** is to reset the guest (`system_reset` in QEMU's monitor, `qm reset <vmid>` on
   Proxmox VE). QEMU was itself again within two seconds; what was open in the guest is lost.
 
@@ -514,7 +519,7 @@ judged by ear yet.
 
 | The same guest with Wacom's PenPartner driver 2.50 on COM1 | 11, TCG | a script as the viewer; by hand from a touch-screen VNC viewer for one session | tablet mode: 60 of 60 scripted moves, 30 of 30 taps, 29 of 30 drags and 600 of 600 quick taps on target ([measurements](docs/measurements.md#tablet-mode)); in the game, taps on its on-screen keyboard typed what was asked | not affected |
 
-Two things were tried without a real guest:
+Three things were tried without a real guest:
 
 - **A VNC password:** against QEMU 11 itself, with no guest system in it. Through the relay, a scripted viewer signed
   in with protocol versions 3.3, 3.7 and 3.8, with and without a password, and the relay split a pointer jump into
@@ -524,8 +529,12 @@ Two things were tried without a real guest:
 - **QEMU as the side that listens on the tablet's socket:** against QEMU 11.1 itself while its Sound Blaster 16
   played, with no guest system in it. The relay was started before QEMU, stopped and started again three times and
   killed once, and QEMU was killed and started again under a running relay. Three seconds after each of these the
-  two were connected again, and QEMU's main thread used 1 to 2 % of a processor core throughout. The counts in the
-  table above were taken with the relay listening; with Windows 95 and Wacom's driver this wiring is not tried yet.
+  two were connected again, and QEMU's main thread used 1 to 2 % of a processor core throughout.
+
+The counts in the table above were taken with the relay listening. With QEMU listening, the wiring this README
+shows, the real guest was tried on 15 December 2026 with a script as the viewer: Wacom's driver asked for pen reports
+at each of three starts of Windows, and 50 of 50 scripted moves landed on the exact pixel (41 of them longer than
+127 pixels). Taps, drags and use by hand were not repeated with it. What goes over the socket is the same either way.
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
 issue with the "Tested on" template, whether it worked or not, and if you can, the summary lines of
@@ -565,7 +574,10 @@ it the same path. Then, each time QEMU has started and made the file anew:
 Whatever starts QEMU should do that; on Proxmox VE a hook script (a script that Proxmox runs when a VM starts or
 stops) can, in its `post-start` phase. The relay needs no restart for it: it gets in within a second. This
 arrangement was tried with a stand-in for QEMU's socket (made by root, handed over as above, the relay restarted
-under it), not with a real QEMU and not with a hook script. Elsewhere pick a folder, a user and a group that fit your setup.
+under it), and then with the real guest: a script did the two lines after each of two starts of QEMU, and the relay
+was connected within a second both times. A QEMU that is shut down in the ordinary way takes its socket file
+along; the relay then says once that there is nothing to connect to and keeps trying. Elsewhere pick a folder, a
+user and a group that fit your setup.
 
 ## Tests
 
@@ -650,8 +662,9 @@ root, can open it.
   sync is perfect": an impression, not a count). Another driver may spread another part of the tablet over
   the screen (`SMOOTH_TABLET_AREA`) or have other habits than the two this one was found to have.
 - With QEMU as the side that listens (`SMOOTH_TABLET_CONNECT`), tablet mode was tried against the pretend guest of
-  the tests and against a real QEMU without a guest system, not yet with Windows 95 and Wacom's driver. What goes
-  over the socket is the same either way.
+  the tests, against a real QEMU without a guest system, and on the real guest with scripted moves only (50 of 50
+  on target). Taps, drags and use by hand were tried with the relay listening only. What goes over the socket is
+  the same either way.
 - The QEMU fault under [Which side listens](#which-side-listens) was measured on one build of QEMU 11.1, with the
   Sound Blaster 16. Whether other versions or other sound cards have it is not known; nor is it fixed here, only
   avoided. Two web searches in December 2026 found no report of it, which is a search that found nothing, not proof.
