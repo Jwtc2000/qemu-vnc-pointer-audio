@@ -15,6 +15,7 @@
   <a href="#do-you-need-this">Do you need this?</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-the-pointers-drift">Why the pointers drift</a> ·
+  <a href="#tablet-mode">Tablet mode</a> ·
   <a href="docs/measurements.md">Measurements</a> ·
   <a href="#sound">Sound</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
@@ -40,11 +41,13 @@ independent: use either one alone, or both together.
 | Problem you see | Script | What it does |
 |---|---|---|
 | Two pointers that do not line up; clicks and taps land short | `vnc_pointer_relay.py` | Sits between the viewer and QEMU's VNC display and re-sends pointer moves in small, paced steps, so that the guest does not lose them and the two pointers stay together |
+| The same, and you can install a driver for a Wacom serial tablet in the guest | `vnc_pointer_relay.py` in [tablet mode](#tablet-mode) | Also plays such a tablet on the guest's serial port and tells the guest where the pointer is: one jump, no steps, nothing to drift. Optional |
 | No sound in the viewer, or you want the sound on a phone while a viewer app shows the picture | `qemu_vnc_audio.py` | Reads only the sound from a QEMU VNC display (QEMU's audio extension) and writes raw audio to standard output |
 | | `audio_web.py` | Serves that sound as a web page: a low-delay player, and an MP3 stream that keeps playing while another app is in front |
 
 Three Python scripts, standard library only (the MP3 stream also needs the `lame` program). Nothing listens on a
-network address: the relay and the sound page bind to `127.0.0.1`.
+network address: the relay and the sound page bind to `127.0.0.1`. (In tablet mode the relay also listens on a Unix
+socket, which is a file on the same machine and not a port.)
 
 ## Words used here
 
@@ -67,6 +70,10 @@ From the basics to the technical ones, in the order they come up.
 | HTTPS reverse proxy | A web server placed in front of the sound page that adds encryption and decides who gets in |
 | PS/2 mouse, relative mouse | The kind of mouse old systems expect. It only reports "moved by this much", never where the pointer is |
 | USB tablet, absolute pointer | A pointing device that reports "the pointer is at this place". Newer guests can use QEMU's, and then nothing drifts |
+| Serial port, COM1 | The plug old computers had for a mouse, a modem or a drawing tablet. Windows calls the first one COM1. QEMU can give the guest one and connect its other end to a program on the host |
+| Driver | A piece of software inside the guest that lets it use a device, here a tablet |
+| Wacom serial tablet, pen report | A drawing tablet that plugs into a serial port. Many times a second it sends a pen report: where the pen is and which of its buttons are pressed. To the guest that is an absolute pointer |
+| Unix socket | A connection point that is a file on the host. Only programs on the same machine that are allowed to open the file can connect to it |
 | Step and gap | The relay sends a long pointer move as several short ones. The step is how far each one goes, the gap is the pause between them |
 | Tap, drag | A tap is a press and release in one place. A drag is a move with the button held down |
 | Software emulation (TCG) | QEMU translating the guest processor's instructions in software. Slower than KVM, where the host's processor runs them directly |
@@ -82,7 +89,7 @@ Both fixes in use, with the default ports:
 ```mermaid
 flowchart LR
     accTitle: Both fixes in use, with the default ports
-    accDescr: The VNC viewer connects to the pointer relay on TCP port 5910, and the relay connects to the VNC display of QEMU on TCP port 5911. The web browser connects to audio_web.py over HTTP on TCP port 8610. For each listener that is playing, audio_web.py starts qemu_vnc_audio.py, which connects to port 5910 like a viewer and asks for the sound only. For the MP3 stream audio_web.py also starts the lame encoder. Everything on the machine that runs QEMU listens on 127.0.0.1 only.
+    accDescr: The VNC viewer connects to the pointer relay on TCP port 5910, and the relay connects to the VNC display of QEMU on TCP port 5911. In tablet mode only, QEMU also connects the guest's serial port to a Unix socket of the relay. The web browser connects to audio_web.py over HTTP on TCP port 8610. For each listener that is playing, audio_web.py starts qemu_vnc_audio.py, which connects to port 5910 like a viewer and asks for the sound only. For the MP3 stream audio_web.py also starts the lame encoder. Everything on the machine that runs QEMU listens on 127.0.0.1 only.
     V["VNC viewer<br/>picture, pointer, keys"]
     B["Web browser<br/>sound player"]
     subgraph host["Machine that runs QEMU: every listener is on 127.0.0.1"]
@@ -92,6 +99,7 @@ flowchart LR
         L["lame<br/>MP3 encoder"]
         subgraph qemu["QEMU"]
             Q["VNC display :11<br/>with audiodev="]
+            S["Serial port<br/>tablet mode only"]
             G["Guest system<br/>emulated PS/2 mouse and sound card"]
         end
     end
@@ -102,17 +110,20 @@ flowchart LR
     W -. "starts, for the MP3 stream" .-> L
     A -- "VNC, TCP 5910, sound only" --> R
     Q -- "mouse moves in, sound out" --- G
+    S -- "Unix socket, tablet mode only" --> R
+    S -- "pen reports in" --- G
 ```
 
 | In the diagram | Means |
 |---|---|
-| Solid arrow | A TCP connection, opened by the side the arrow starts from. The answer (picture, sound) comes back over the same connection |
+| Solid arrow | A TCP connection, opened by the side the arrow starts from. The answer (picture, sound) comes back over the same connection. The arrow from the serial port is a Unix socket: QEMU opens it, and the relay's pen reports come back over it |
 | Dotted arrow | `audio_web.py` starts that program for each listener that is playing (`lame` only for the MP3 stream) and passes the sound to and from it through pipes |
-| Plain line | Inside QEMU: the display passes pointer moves to the emulated mouse and receives what the emulated sound card plays |
+| Plain line | Inside QEMU: the display passes pointer moves to the emulated mouse and receives what the emulated sound card plays; the serial port passes pen reports to the guest's tablet driver |
 
 - **From another device,** the two connections on the left go through an SSH tunnel or an HTTPS proxy you trust (see Quick
   start and Safety); nothing here listens on a network address.
 - **Pointer fix alone:** only the viewer, the relay and QEMU.
+- **Tablet mode** is optional and off unless `SMOOTH_TABLET` is set: without it there is no serial port and no socket.
 - **Sound fix alone:** no relay. QEMU's display is `:10`, so QEMU itself listens on 5910 and the sound reader connects to it.
 - A sound reader counts as one of the relay's viewers (`SMOOTH_MAX`). It never sends pointer or key messages.
 
@@ -124,6 +135,9 @@ flowchart LR
   differ on whether one has to be installed. Third-party drivers for an absolute pointer exist for some of these
   systems; if one works for your guest, use it. The relay is for when none does, or when you would rather not install
   anything in the guest. (Only Windows 95 was tried here.)
+- **Tablet mode:** only if you can get a driver for a Wacom serial tablet for your guest and are willing to install
+  it there. It replaces the steps by a single jump, at the price of that driver. The one combination tried is
+  Windows 95 with Wacom's own PenPartner driver. See [Tablet mode](#tablet-mode).
 - **Sound:** only if your viewer does not play QEMU's VNC audio. Many do not: the audio part is QEMU's own addition to
   VNC, and a viewer has to support it specially. The phone viewer used here does not.
 
@@ -264,6 +278,98 @@ What the relay can follow:
 On anything else it stops interpreting, passes the rest of that connection through unchanged and says so on standard
 error. That includes the other ways of signing in that QEMU offers, TLS and SASL, which encrypt what follows.
 
+## Tablet mode
+
+Optional, and a different cure for the same trouble. The steps above work around a mouse that can only say "moved by
+this much". In tablet mode the guest gets a second pointing device that says "the pointer is here": a Wacom drawing
+tablet on its serial port, played by the relay. Each pointer message from the viewer becomes a pen report, so a tap
+anywhere on the screen is one jump. There are no steps and no push into the corner, and nothing can drift, because
+the relay no longer has to keep count of where the guest's pointer is.
+
+**What is borrowed.** The idea is QEMU's, which has had a tablet of this kind built in since 2017. The driver in the
+guest is Wacom's. What the tablet answers to that driver's questions, and a few lines around those answers, are taken
+from QEMU's source file for it, which is under the MIT licence. This repository's own part is a tablet that runs
+outside QEMU, inside the relay, and what it took to make Wacom's Windows 95 driver click in the right place every
+time. [CREDITS.md](CREDITS.md) lists it piece by piece.
+
+**Try QEMU's own tablet first.** It needs nothing from here: `-chardev wctablet,id=tablet -serial chardev:tablet`.
+With the one driver tried here it put the pointer in the right place and had the button the wrong way round. Other
+drivers may get on with it, and then you do not need this.
+
+**It did not make taps more accurate here.** In the scripted measurements both ways put every move and every tap on
+the pixel asked for (table below). What changes is how the pointer gets there, and what it depends on.
+
+### Setting it up
+
+1. **Relay:** give it the path of a socket file for the tablet. It creates the file so that only its own user (and
+   root) can open it.
+
+       SMOOTH_TABLET=/path/to/tablet.sock python3 vnc_pointer_relay.py
+
+2. **QEMU:** connect the guest's first serial port to that socket, in addition to the options of the Quick start.
+   On Proxmox VE these go into the VM's `args` as well.
+
+       -chardev socket,id=tablet,path=/path/to/tablet.sock,reconnect-ms=1000 -serial chardev:tablet
+
+   `reconnect-ms` makes QEMU keep trying once a second, so it does not matter which of the two starts first, and
+   QEMU connects again after the relay was restarted. This is QEMU 11's spelling, the only one tried; `-chardev help`
+   and your version's documentation say what an older QEMU calls it. QEMU has to be allowed to open the socket file:
+   it must run as the relay's user or as root (on Proxmox VE it runs as root).
+
+3. **In the guest:** install a driver for a Wacom serial tablet on COM1, then restart the guest system. Tried here:
+   Wacom's PenPartner driver for Windows 95, version 2.50, installed with its own set-up program as "Tablet Only".
+   The driver is Wacom's and is not part of this repository.
+
+4. **Check:** when the guest system has started, the relay's output says
+   `tablet: the guest's driver asked for pen reports; pointer moves go to it`.
+
+Keep the guest's pointer speed at its slowest setting all the same (Quick start, step 5): the mouse is still there,
+and it is used whenever the tablet is not.
+
+### How it behaves
+
+- **Buttons:** the left button is the pen's tip, the right button the pen's side switch, which Wacom's driver turns
+  into a right click. The middle button and the wheel are not passed on while the tablet is in use.
+- **When the mouse is used instead:** before the guest's driver has asked for pen reports, after it has stopped them
+  (Wacom's driver does that when Windows shuts down), when QEMU is not connected to the socket, and when the guest
+  leaves a report unread for two seconds. Pointer messages then go to the mouse in paced steps, as without tablet mode.
+- **After the relay was restarted** the pointer goes by the mouse until the guest system is restarted: the driver asks
+  for pen reports once, when it starts, and the new relay has not heard it.
+- **The driver wants its tablet at every start.** Once installed, Wacom's driver looks for the tablet whenever
+  Windows starts and shows "Tablet not found" when the relay is not there to answer. Have the relay running first.
+- **Each button state is sent twice,** 20 ms apart. Wacom's driver was measured to act now and then as if a report
+  had not come; a real tablet repeats itself all the time, so it never mattered there. A tap therefore takes about a
+  tenth of a second to deliver. Taps sent faster than that queue up and arrive late, none lost.
+
+### Measured in tablet mode
+
+Same guest and conditions as [above](#measured), with Wacom's driver installed and the relay's default settings.
+One run each, 13 December 2026.
+
+| | Relay, mouse steps | Relay, tablet mode |
+|---|---|---|
+| Pointer moves that landed on target | 30 of 30 | 60 of 60 |
+| Taps that left a dot at the target | 30 of 30 | 30 of 30 |
+| Drags that began and ended where asked (within 1 px) | 29 of 30 | 29 of 30 |
+| Quick taps, one after the other, that left their dot | 350 of 350 | 600 of 600 |
+
+- The one drag short of 30 is the same drag in both columns, and most likely a limit of the reading, not of the drag:
+  it ends on the line of an earlier drag, where the script cannot see a new mark
+  ([details](docs/measurements.md#tablet-mode)).
+- Before each button state was sent twice, 5 quick taps of 550 left no dot (an earlier form of the same check,
+  whose readings were not kept). That is what the repeating is for.
+- In the game the relay was made for, taps on its on-screen keyboard typed the six letters asked for and erased them
+  again. That was tried once, with a script as the viewer.
+- Not yet tried: a hand on a touch screen. Everything above was sent by a script.
+
+### The tablet's settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SMOOTH_TABLET` | none | Path of the Unix socket the tablet listens on. Not set: no tablet, and nothing in this section applies |
+| `SMOOTH_TABLET_GAP` | 0.02 | Seconds between two pen reports |
+| `SMOOTH_TABLET_AREA` | 167.9,166.1,4872.9,3613.0 | The part of the tablet that the guest's driver spreads over the screen: left, top, right, bottom, in the tablet's own units. Measured for Wacom's Windows 95 driver 2.50. For another driver, `tools/measure_pointer.py --tablet-area` works it out ([how](docs/measurements.md#repeat-it-on-your-own-guest)) |
+
 ## Sound
 
 Try the sound reader from the command line first, while the guest is playing something:
@@ -312,6 +418,9 @@ The sound is passed on exactly as the guest plays it. There is no volume setting
 | Page answers "busy" | `RETRO_MAX` listeners are connected already. A listener who left is noticed within a second or two |
 | Page answers "not served under that name" (421) | You reach it through a proxy or another name: add that name, with its port if it has one, to `RETRO_HOSTS` |
 | The two pointers drift again in the middle of a session | Either something else moved the guest pointer (a program in the guest, or a second viewer): reconnect to line them up. Or the viewer sent something the relay does not know and smoothing was switched off for that connection: the relay's output has a line saying what. Turn off viewer features such as remote resize, and reconnect |
+| Windows says "Tablet not found" when it starts | Wacom's driver looks for its tablet at every start. The relay was not running in tablet mode, or QEMU's serial port is not connected to its socket (the relay's output says `tablet: QEMU connected` when it is). Start the relay, then restart the guest system |
+| In tablet mode the pointer is off by an amount that grows across the screen | The guest's driver spreads another part of the tablet over the screen than the relay assumes. Run `tools/measure_pointer.py` with `--tablet-area` and set `SMOOTH_TABLET_AREA` to what it prints |
+| The pointer moves in steps again after the relay was restarted | Expected: the guest's driver asks for pen reports once, when the guest system starts. Restart the guest system |
 | No smoothing at all, although the viewer connects through the relay | The relay could not follow the greeting: the display signs viewers in with TLS or SASL, or the viewer asked for a protocol version the relay does not know. It passes such connections through unchanged, and its output has a line saying why |
 
 ## Tested with
@@ -320,12 +429,15 @@ The sound is passed on exactly as the guest plays it. There is no volume setting
 |---|---|---|---|---|
 | Windows 95 (640x480, 256 colours), PS/2 mouse, Sound Blaster 16 | 11, TCG | touch-screen VNC viewer; phone browser | through the relay 30 of 30 scripted moves, 30 of 30 taps and 29 of 30 drags on target; without it 6, 0 and 7 ([measurements](docs/measurements.md)); "much better" by hand | plays; pause handling checked against recordings only, not yet by ear |
 
+| The same guest with Wacom's PenPartner driver 2.50 on COM1 | 11, TCG | a script as the viewer; by hand from a touch-screen VNC viewer for one session | tablet mode: 60 of 60 scripted moves, 30 of 30 taps, 29 of 30 drags and 600 of 600 quick taps on target ([measurements](docs/measurements.md#tablet-mode)); in the game, taps on its on-screen keyboard typed what was asked | not affected |
+
 Two things were tried without a real guest:
 
 - **A VNC password:** against QEMU 11 itself, with no guest system in it. Through the relay, a scripted viewer signed
   in with protocol versions 3.3, 3.7 and 3.8, with and without a password, and the relay split a pointer jump into
   steps each time. A wrong password was turned away.
-- **Screens larger than 1280x1024:** against the pretend guest of the tests only.
+- **Screens larger than 1280x1024:** against the pretend guest of the tests only. In tablet mode every screen size
+  other than 640x480 was tried against the pretend guest only.
 
 Tried it with something else (Windows 3.1, 98, NT 4, DOS, another QEMU version, KVM, another viewer)? Please open an
 issue with the "Tested on" template, whether it worked or not, and if you can, the summary lines of
@@ -346,11 +458,15 @@ and network access limited to the loopback address:
 Change the `Environment=` lines if you use other ports. What the scripts report goes to the journal
 (`journalctl -u retro-pointer-relay -u retro-audio-web`).
 
+For tablet mode, take the `#` off the two lines marked for it in `retro-pointer-relay.service`. systemd then makes a
+folder under `/run` for the socket that only the relay's throw-away user can enter. QEMU gets in when it runs as
+root, as it does on Proxmox VE; elsewhere pick a folder and a user that fit your setup.
+
 ## Tests
 
     python3 -m unittest discover -s tests -v
 
-59 tests, standard library only, about a minute. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
+112 tests, standard library only, about two minutes. They need no QEMU. One of them, the MP3 stream, is skipped when `lame`
 is not installed.
 
 | File | What it checks |
@@ -359,13 +475,19 @@ is not installed.
 | `tests/test_audio_web.py` | The sound page's pacing of lost time, and the web server with a stand-in sound source |
 | `tests/test_audio_reader.py` | The sound reader against a pretend display that plays a known sound |
 | `tests/test_measure_pointer.py` | The measurement script against a pretend guest, with and without the 127-pixel limit, alone and through the relay |
-| `tests/test_docs.py` | This documentation: links inside the repository lead somewhere, the settings tables give the scripts' real defaults, and the number of tests above is right |
+| `tests/test_tablet.py` | Tablet mode: the bytes of a pen report, the answers to the driver's questions, when the pen is used and when the mouse, the socket file, and the measurement script through the relay to a pretend guest with a tablet driver |
+| `tests/test_docs.py` | This documentation: links inside the repository lead somewhere, the settings tables give the scripts' real defaults, the number of tests above is right, and the notice of the file that tablet mode borrows from is in the credits and in the relay, line for line |
 | `tests/test_style.py` | The code style: lines of at most 100 characters, one statement per line, a description and type hints on every function |
 
 The pretend guest (`tests/fake_vnc.py`) has a relative mouse that moves at most 127 pixels per message, which is the
 effect measured on the real guest. It does not lose moves that follow each other too quickly. So the tests check that
 the scripts do what they are meant to; whether that fixes a real guest is what `tools/measure_pointer.py` measures
 ([docs/measurements.md](docs/measurements.md)).
+
+The pretend tablet driver (`tests/fake_tablet_guest.py`) behaves the way Wacom's Windows 95 driver was seen to: it
+asks the same questions in the same order, takes a press that comes with a jump at the place the pen had before, and
+can be told to drop every second or third report. Whether tablet mode works with a real driver is again a matter for
+the measurements, not for these tests.
 
 The pretend display can also ask for a VNC password. A real display uses the DES cipher for that; the pretend one uses
 a stand-in from the standard library, which is enough here because the relay never does that calculation: it only
@@ -391,6 +513,10 @@ connecting. Do not change them to listen on a network address. The sound page re
 not told about (`RETRO_HOSTS`), which stops a web page elsewhere in your browser from reading it (an attack known as
 DNS rebinding).
 
+In tablet mode the relay also listens on a Unix socket. It creates that file so that only the user it runs as, and
+root, can open it. Whoever can open it can move the guest's pointer and press its buttons, so keep it out of folders
+that other users can write to.
+
 ## Limits
 
 - Tested with one guest on one QEMU version, and with pretend viewers in the tests. The numbers above may differ elsewhere.
@@ -398,7 +524,8 @@ DNS rebinding).
   described under Tested with.
 - The relay cannot see where the guest pointer really is: it only sends the moves in a way the guest does not lose.
   If something else moves the guest pointer, reconnect the viewer to line them up again. Two viewers moving the pointer
-  at once put each other out of line.
+  at once put each other out of line. (In tablet mode every report says where the pointer is, so this should not
+  arise; that was tried with the pretend guest only.)
 - Viewers that connect straight to QEMU get no help from the relay. Nor do connections that sign in with TLS or SASL:
   the relay passes those through unchanged.
 - The sound reader and the measurement script need a display without a VNC password.
@@ -406,6 +533,14 @@ DNS rebinding).
   fall short: reconnect the viewer.
 - Pointer and key messages are delivered in order but a little late: 35 ms for each further step of a long move, so
   about 0.2 s for a jump across a 640-pixel screen.
+- Tablet mode was tried with one guest system (Windows 95), one driver (Wacom's PenPartner 2.50) and one screen size
+  (640x480): with a script as the viewer for the counts above, and by hand from a touch viewer for one session ("cursor
+  sync is perfect": an impression, not a count). Another driver may spread another part of the tablet over
+  the screen (`SMOOTH_TABLET_AREA`) or have other habits than the two this one was found to have.
+- In tablet mode the middle button and the wheel are not passed on, a tap takes about 0.1 s to deliver, and after a
+  restart of the relay the pointer goes by the mouse until the guest system is restarted.
+- Why Wacom's driver now and then acts as if a pen report had not come was not found out. With each button state
+  sent twice, all 600 quick taps of the recorded runs left their dot; that is a count, not a guarantee.
 
 ## How this was built
 
@@ -421,6 +556,10 @@ fix that fitted, so I used an AI assistant to tailor one.
 - **The sound.** I listened on the phone and reported what I heard. Each report was checked against recordings taken
   at the source, and each had a different cause. `CHANGELOG.md` keeps that history, including the fixes that were wrong.
 
+- **Tablet mode** came later, from asking whether the trouble could be avoided instead of worked around. QEMU's
+  built-in serial tablet with Wacom's Windows 95 driver nearly worked: right place, wrong button. A stand-in tablet
+  outside QEMU worked fully, and measuring it found two habits of the driver that the relay now allows for.
+
 The code was written with Claude, credited in the commits. My part was the problem, the testing on the real thing and
 the decisions: what to build, what to keep off the network, and when a fix was not good enough. Before publication the
 repository went through a separate AI code review, with every finding checked a second time. It found bugs that playing
@@ -428,7 +567,11 @@ the game had not shown; those fixes and their tests are in the history too.
 
 ## Licence
 
-MIT, see `LICENSE`. The story of how each part came to be is in `CHANGELOG.md`.
+MIT, see `LICENSE`. The story of how each part came to be is in `CHANGELOG.md`. Tablet mode uses a few lines from
+QEMU's `chardev/wctablet.c`, which carries the MIT licence too: its notice is in `vnc_pointer_relay.py` and in
+[CREDITS.md](CREDITS.md), which says what is borrowed and what is not. The `lame` program and the driver in the guest
+are other people's programs under their own terms; neither is in this repository. This repository is not part of the
+QEMU project.
 
 ---
 

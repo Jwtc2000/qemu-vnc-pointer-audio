@@ -14,6 +14,8 @@ no button and no key is ever pressed.
   measure_pointer.py --port 5910 --mode tap  --area 90,70,590,330    taps (this presses the
                                                                      button: see below)
   measure_pointer.py --port 5910 --mode drag --area 90,70,590,330    drags, left button held
+  measure_pointer.py --port 5910 --mode quick --area 90,70,590,330 --count 100    many taps
+                                                                     one after the other
 
 How a move is measured: the guest pointer is first pushed into the top left corner in slow small
 steps and walked to the start point. Its real place A is read from the picture. Then the move to
@@ -31,6 +33,20 @@ and its position is compared with where the press and the release were asked for
 the right button is clicked once in the middle of the area (it draws white on white) so that a
 button the guest still believes held is let go. Clear the canvas between runs.
 
+Quick taps (--mode quick) are for a setup where taps already land in the right place, to see how
+reliably they arrive: many taps one after the other, --hold seconds with the button down and
+--every seconds to the next, each on its own point of a grid and far from the tap before. No walk
+into the corner in between, so a hundred take under a minute. Afterwards every point either has
+its dot or has not, and any other new black pixel is counted. They need the same paint program,
+with a tool that draws one pixel for a tap, and a canvas cleared before the run.
+
+With the relay in tablet mode (SMOOTH_TABLET) the same measurements apply. If the moves then land
+off target by an amount that grows evenly across the screen, the guest's tablet driver spreads a
+different part of the tablet over the screen than the relay assumes. Give the relay's current
+setting with --tablet-area and the summary ends with the SMOOTH_TABLET_AREA that fits this guest:
+
+  measure_pointer.py --port 5910 --tablet-area 167.9,166.1,4872.9,3613.0
+
 Needs: a guest that draws the standard arrow pointer (black outline, white inside) into the
 picture, guest pointer acceleration off, and nothing else moving the pointer meanwhile. A move
 whose start or landing cannot be read with certainty (no arrow found, or more than one thing that
@@ -47,6 +63,10 @@ from typing import List, Optional, Sequence, Tuple
 
 Point = Tuple[int, int]
 Area = Tuple[int, int, int, int]
+# A stretch of one axis of a tablet, and a part of its surface (left, top, right, bottom), in the
+# tablet's own units.
+Span = Tuple[float, float]
+TabletArea = Tuple[float, float, float, float]
 
 # The slow, safe way of getting the guest pointer to a start point: pixels per step, and seconds
 # between steps.
@@ -58,6 +78,13 @@ ARROW_ROWS = 10
 HOLD = 0.1
 # A tap's mark may be this many pixels across and still count as a dot.
 DOT = 2
+# Quick taps: the distance between the points of their grid, how far a tap is from the one
+# before it at least, and how long to wait at most for the picture to stop changing afterwards.
+GRID = 20
+FAR = 100
+SETTLE = 60.0
+# No pointer picture is wider or higher than this many pixels.
+POINTER_SIZE = 32
 # For each value a colour channel can have: 1 if it counts as black, or as white.
 IS_DARK = bytes(1 if value < 40 else 0 for value in range(256))
 IS_LIGHT = bytes(1 if value > 215 else 0 for value in range(256))
@@ -242,6 +269,61 @@ class Vnc:
         return None
 
 
+def line_through(points: Sequence[Tuple[float, float]]) -> Optional[Tuple[float, float, float]]:
+    """The straight line y = slope * x + offset that lies closest to the points (least squares).
+
+    Returns the slope, the offset and how far the worst point is from the line along y. None
+    with fewer than three points, or when they do not spread along x.
+    """
+    count = len(points)
+    if count < 3:
+        return None
+    mean_x = sum(x for x, _ in points) / count
+    mean_y = sum(y for _, y in points) / count
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    if spread == 0:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in points) / spread
+    offset = mean_y - slope * mean_x
+    worst = max(abs(y - (slope * x + offset)) for x, y in points)
+    return (slope, offset, worst)
+
+
+def fitting_span(low: float, high: float, pixels: int, slope: float, offset: float) -> Span:
+    """The stretch of one tablet axis that the guest's driver spreads over the screen.
+
+    low and high are what the relay assumed during the run, pixels is the size of the screen
+    along that axis, and landed = slope * target + offset is what was measured with it. The relay
+    aims at the middle of a pixel, and a driver that cuts a place down to a whole pixel lands
+    half a pixel lower on average: that is where the halves come from.
+    """
+    assumed = high - low
+    fits_low = low - (offset + 0.5 * (1 - slope)) * assumed / (slope * pixels)
+    return (fits_low, fits_low + assumed / slope)
+
+
+def report_tablet_area(
+    assumed: TabletArea, width: int, height: int, landings: Sequence[Tuple[Point, Point]]
+) -> None:
+    """Print the measured moves as two straight lines, and the tablet area that fits them."""
+    across = line_through([(target[0], landed[0]) for target, landed in landings])
+    down = line_through([(target[1], landed[1]) for target, landed in landings])
+    if not across or not down or across[0] <= 0 or down[0] <= 0:
+        print("# tablet area: too few moves were read to work it out")
+        return
+    print(
+        "# as straight lines: landed x = %.4f * target x %+.2f, landed y = %.4f * target y %+.2f. "
+        "Worst reading off those lines: %.1f pixels (more than 2: the area below cannot be "
+        "trusted)." % (across[0], across[1], down[0], down[1], max(across[2], down[2]))
+    )
+    left, right = fitting_span(assumed[0], assumed[2], width, across[0], across[1])
+    top, bottom = fitting_span(assumed[1], assumed[3], height, down[0], down[1])
+    print(
+        "# this guest's driver spreads this part of the tablet over the screen: "
+        "SMOOTH_TABLET_AREA=%.1f,%.1f,%.1f,%.1f" % (left, top, right, bottom)
+    )
+
+
 def moves(
     width: int, height: int, count: int, area: Optional[Area] = None
 ) -> List[Tuple[Point, Point]]:
@@ -283,6 +365,7 @@ def measure_moves(vnc: Vnc, args: argparse.Namespace) -> None:
         )
     )
     errors = []  # (size of the error, length of the move) for each move that could be read
+    landings: List[Tuple[Point, Point]] = []  # (target, where it landed) for the same moves
     unread = 0
     far_corner = (vnc.width - 1, vnc.height - 1)
     for number, (start, target) in enumerate(moves(vnc.width, vnc.height, args.count), 1):
@@ -305,6 +388,7 @@ def measure_moves(vnc: Vnc, args: argparse.Namespace) -> None:
             error_x = landed[0] - (found_start[0] + target[0] - start[0])
             error_y = landed[1] - (found_start[1] + target[1] - start[1])
             errors.append((max(abs(error_x), abs(error_y)), length))
+            landings.append((target, landed))
             print(tab_line(*asked, *found_start, *landed, error_x, error_y))
         sys.stdout.flush()
     if not errors:
@@ -328,6 +412,8 @@ def measure_moves(vnc: Vnc, args: argparse.Namespace) -> None:
         "# moves of at most 127 pixels: %d on target of %d. Longer moves: %d on target of %d."
         % (short.count(0), len(short), long.count(0), len(long))
     )
+    if args.tablet_area:
+        report_tablet_area(args.tablet_area, vnc.width, vnc.height, landings)
 
 
 def release_buttons(vnc: Vnc, believed: Point, middle: Point) -> None:
@@ -445,6 +531,84 @@ def measure_buttons(vnc: Vnc, args: argparse.Namespace) -> None:
         )
 
 
+def quick_places(area: Area, count: int, parked: Optional[Point] = None) -> List[Point]:
+    """Where the quick taps go: points of a grid inside area, none twice, each far from the last.
+
+    The same list every time, from a small pseudo-random generator with a fixed start. No tap
+    goes where the pointer is parked while the picture is read (parked): the pointer's own
+    picture would cover the dot, and the tap would count as lost.
+    """
+    left, top, right, bottom = area
+    grid = [
+        (x, y)
+        for y in range(top + GRID // 2, bottom - GRID // 4, GRID)
+        for x in range(left + GRID // 2, right - GRID // 4, GRID)
+        if parked is None or max(abs(x - parked[0]), abs(y - parked[1])) >= POINTER_SIZE
+    ]
+    state = 20261213
+    places: List[Point] = []
+    # Tries enough for half the grid's points; an area with fewer, or too small for taps that
+    # far apart, runs out of them.
+    for _ in range(200 * count):
+        state = (1103515245 * state + 12345) % (1 << 31)
+        place = grid[(state >> 8) % len(grid)] if grid else (left, top)
+        if place not in places and (not places or apart(place, places[-1]) > FAR):
+            places.append(place)
+        if len(places) == count:
+            return places
+    sys.exit(
+        "--mode quick: %d taps, each on its own grid point and more than %d pixels from the one "
+        "before, do not fit into this area (it has room for about %d)"
+        % (count, FAR, len(places))
+    )
+
+
+def settled_picture(vnc: Vnc) -> int:
+    """The black pixels of the picture once it has stopped changing.
+
+    A relay in between may still be delivering taps when the last one has been sent.
+    """
+    pause(1.0)
+    picture = vnc.dark()
+    give_up = time.monotonic() + SETTLE
+    while time.monotonic() < give_up:
+        pause(0.7)
+        again = vnc.dark()
+        if again == picture:
+            break
+        picture = again
+    return picture
+
+
+def measure_quick_taps(vnc: Vnc, args: argparse.Namespace) -> None:
+    """Many taps one after the other inside args.area, then a count of the dots they left."""
+    # Somewhere out of the way while the picture is read: near the bottom right corner.
+    park = (vnc.width - 20, vnc.height - 40)
+    places = quick_places(args.area, args.count, park)
+    print(tab_line("label", "mode", "number", "x", "y", "dot"))
+    vnc.pointer(*park)
+    pause(0.8)
+    before = vnc.dark()
+    for x, y in places:
+        vnc.pointer(x, y, LEFT_BUTTON)
+        pause(args.hold)
+        vnc.pointer(x, y, 0)
+        pause(args.every)
+    vnc.pointer(*park)
+    marks = set(vnc.marks(before, settled_picture(vnc), args.area))
+    for number, place in enumerate(places, 1):
+        dot = "yes" if place in marks else "no"
+        print(tab_line(args.label, args.mode, number, place[0], place[1], dot))
+    print(
+        "# quick taps, held %g s, %g s apart: %d of %d left a dot on the pixel asked for. "
+        "No dot there: %d. New black pixels anywhere else in the area: %d."
+        % (
+            args.hold, args.every, sum(1 for place in places if place in marks), len(places),
+            sum(1 for place in places if place not in marks), len(marks - set(places)),
+        )
+    )
+
+
 def parse_area(text: Optional[str], width: int, height: int) -> Optional[Area]:
     """Read "x1,y1,x2,y2"; None unless it is a rectangle on the screen of a useful size."""
     try:
@@ -454,6 +618,17 @@ def parse_area(text: Optional[str], width: int, height: int) -> Optional[Area]:
     if 0 <= left and left + 80 < right < width and 0 <= top and top + 80 < bottom < height:
         return (left, top, right, bottom)
     return None
+
+
+def parse_tablet_area(text: str) -> TabletArea:
+    """Read "left,top,right,bottom" in tablet units, as the relay's SMOOTH_TABLET_AREA has it."""
+    try:
+        left, top, right, bottom = (float(number) for number in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("four numbers are needed: left,top,right,bottom")
+    if right <= left or bottom <= top:
+        raise argparse.ArgumentTypeError("right and bottom must be the larger numbers")
+    return (left, top, right, bottom)
 
 
 def main(arguments: Optional[Sequence[str]] = None) -> None:
@@ -473,13 +648,26 @@ def main(arguments: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--count", type=int, default=30, help="number of moves")
     parser.add_argument("--label", default="", help="text for the first column")
     parser.add_argument(
-        "--mode", choices=("move", "tap", "drag"), default="move",
-        help="tap and drag press the left button: read the notes first",
+        "--mode", choices=("move", "tap", "drag", "quick"), default="move",
+        help="tap, drag and quick press the left button: read the notes first",
     )
     parser.add_argument(
         "--area",
-        help="x1,y1,x2,y2: for tap and drag, a rectangle well inside the white canvas of a "
-        "paint program",
+        help="x1,y1,x2,y2: for tap, drag and quick, a rectangle well inside the white canvas "
+        "of a paint program",
+    )
+    parser.add_argument(
+        "--hold", type=float, default=HOLD,
+        help="for quick: seconds the button is held down in each tap",
+    )
+    parser.add_argument(
+        "--every", type=float, default=0.3,
+        help="for quick: seconds from one tap's release to the next tap",
+    )
+    parser.add_argument(
+        "--tablet-area", type=parse_tablet_area,
+        help="for plain moves through the relay in tablet mode: the relay's SMOOTH_TABLET_AREA "
+        "during this run; the summary then gives the area that fits this guest's tablet driver",
     )
     args = parser.parse_args(arguments)
     vnc = Vnc(args.port)
@@ -497,7 +685,10 @@ def main(arguments: Optional[Sequence[str]] = None) -> None:
                 "--mode %s needs --area x1,y1,x2,y2 inside the canvas of a paint program in the "
                 "guest" % args.mode
             )
-        measure_buttons(vnc, args)
+        if args.mode == "quick":
+            measure_quick_taps(vnc, args)
+        else:
+            measure_buttons(vnc, args)
     finally:
         vnc.close()
 

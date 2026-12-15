@@ -5,6 +5,10 @@ After=network.target
 [Service]
 ExecStart=/usr/bin/python3 /usr/local/lib/qemu-vnc-pointer-audio/vnc_pointer_relay.py
 Environment=SMOOTH_LISTEN=5910 SMOOTH_TARGET=5911 SMOOTH_STEP=110 SMOOTH_GAP=0.035
+# Tablet mode (see the README): take the "#" off the next two lines. systemd then makes the folder
+# /run/retro-pointer-relay for the tablet's socket, which only this unit's user and root can enter.
+#RuntimeDirectory=retro-pointer-relay
+#Environment=SMOOTH_TABLET=/run/retro-pointer-relay/tablet.sock
 DynamicUser=yes
 Restart=on-failure
 RestartSec=5

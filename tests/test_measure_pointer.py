@@ -138,6 +138,40 @@ class TapsAndDrags(unittest.TestCase):
         self.assertIn("Largest error at the press 0,", summary(printed))
         self.assertNotIn("at the release 0 pixels", summary(printed))
 
+    def test_quick_taps_sent_as_jumps_draw_lines_on_a_limited_guest(self):
+        display = FakeDisplay(640, 480, limit=127)
+        printed = measure(display.port, "--mode", "quick", "--area", AREA, "--count", "20")
+        display.close()
+        # Every tap is a drag from the wrong place: few points get their dot, and then only
+        # because a line happens to cross them.
+        self.assertNotIn("20 of 20 left a dot", summary(printed))
+        self.assertNotIn("anywhere else in the area: 0.", summary(printed))
+        self.assertIn("no", [row[5] for row in rows(printed)])
+
+    def test_more_quick_taps_than_fit_are_refused(self):
+        display = FakeDisplay(640, 480)
+        with self.assertRaises(SystemExit):
+            measure(display.port, "--mode", "quick", "--area", "60,60,160,160")
+        display.close()
+
+    def test_no_quick_tap_goes_where_the_pointer_is_parked(self):
+        parked = (620, 440)
+        whole_screen = (90, 70, 639, 479)
+        self.assertIn(parked, measure_pointer.quick_places(whole_screen, 350))
+        places = measure_pointer.quick_places(whole_screen, 350, parked)
+        self.assertEqual(len(places), 350)
+        under = [
+            place for place in places
+            if abs(place[0] - parked[0]) < 32 and abs(place[1] - parked[1]) < 32
+        ]
+        self.assertEqual(under, [])
+        # An area that keeps clear of that place gets the same taps as before.
+        recorded = (90, 70, 590, 330)
+        self.assertEqual(
+            measure_pointer.quick_places(recorded, 100, parked),
+            measure_pointer.quick_places(recorded, 100),
+        )
+
     def test_an_area_off_the_screen_is_refused(self):
         display = FakeDisplay(640, 480)
         with self.assertRaises(SystemExit):
@@ -189,6 +223,14 @@ class ThroughTheRelay(unittest.TestCase):
     def test_drags_begin_and_end_where_asked(self):
         printed = self.measure("--mode", "drag", "--area", AREA)
         self.assertIn("# drags: 5 of 5 began and ended", summary(printed))
+
+    def test_quick_taps_all_leave_their_dot(self):
+        printed = self.measure(
+            "--mode", "quick", "--area", AREA, "--count", "30", "--hold", "0.01", "--every", "0"
+        )
+        self.assertIn("30 of 30 left a dot on the pixel asked for. No dot there: 0. "
+                      "New black pixels anywhere else in the area: 0.", summary(printed))
+        self.assertEqual([row[5] for row in rows(printed)], ["yes"] * 30)
 
 
 if __name__ == "__main__":

@@ -60,4 +60,4 @@ jobs:
         run: >
           python -m mypy --strict
           vnc_pointer_relay.py audio_web.py qemu_vnc_audio.py tools/measure_pointer.py
-          tests/fake_vnc.py tests/fake_sound_reader.py
+          tests/fake_vnc.py tests/fake_sound_reader.py tests/fake_tablet_guest.py

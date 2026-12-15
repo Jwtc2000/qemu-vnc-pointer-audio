@@ -15,6 +15,51 @@ is a step that was tried on that guest; the commits up to the first README repla
 - **Fixed:** connections to the display stayed open after a viewer left (socket closed without shutdown while another
   thread was reading it).
 
+## Tablet mode
+
+Asked later: could the trouble with the relative mouse be avoided instead of worked around? What is borrowed here and
+what is not is in `CREDITS.md`.
+
+1. **QEMU's own serial tablet** (`-chardev wctablet`) with Wacom's PenPartner driver for Windows 95: the pointer went
+   to the right place, the button was the wrong way round. Not usable for taps with this driver.
+2. **A stand-in tablet outside QEMU,** a script on a socket that QEMU uses as the guest's serial port: worked fully.
+   Found on the way: the driver takes a press that comes with a jump at the place the pen had before.
+3. **Built into the relay** as an option (`SMOOTH_TABLET`). The mouse steps stay as they were and are used whenever
+   the guest is not using the tablet. A report waits until the guest has read the one before it.
+4. **The part of the tablet the driver spreads over the screen** was a little off at the top: 4 of 30 moves landed
+   one pixel high. Fitted again to all readings: 60 of 60 on target.
+5. **5 quick taps of 550 left no dot.** The driver now and then acts as if a report had not come, the more often the
+   closer it follows the one before. Each button state is now sent twice, 20 ms apart: 600 of 600 in the recorded
+   runs, and 890 of 890 in an earlier form of the same check that was not kept. Tried and dropped: the press three
+   times in one go (stray lines), and filler bytes after each report (lost nearly every tap).
+6. **The measurement script** got a mode for many quick taps (`--mode quick`) and a way to work out the tablet's
+   area for another driver (`--tablet-area`).
+7. **Licences checked before publication.** The few lines taken from QEMU's `wctablet.c` are under the MIT licence
+   and are credited with its notice. The tests' report reader had followed the Linux kernel's driver too closely for
+   a repository under the MIT licence; it was written again from the layout alone.
+8. **Checked once more against the originals.** The notice in `CREDITS.md` is QEMU's word for word. It is now also in
+   `vnc_pointer_relay.py`, next to what was taken, because that file is often copied on its own. The list of what
+   was taken was three entries short (how the driver's bytes are cut into commands, how a position is put into a
+   report, and one number) and now has seven. A test keeps the notice in both places.
+9. **Eight cases off the usual path, found by three reviews of the pull request.** None is met with one viewer and a
+   guest that keeps reading, and none changes a recorded measurement.
+   - When QEMU's connection ended at the moment a report was going out, the viewer that sent it was cut off. The
+     socket is now closed with the tablet's lock held, and a closed socket counts as having nothing unread.
+   - A report that could not be sent was remembered as said. Now only what went out is.
+   - A viewer that left let go of the pen's button even when another viewer had pressed it since. Now only its own.
+   - A button held on the pen when the guest stopped reading stayed held there, and the next report after the guest
+     read again dragged from the old place to the new one. Now it is let go where the pen was, first. The same
+     now holds for a viewer that leaves while the guest is not reading, and for a press of which only the first of
+     its two reports went out; after such a half-made report the mouse is also pushed into the corner again,
+     because the pen may have moved the pointer.
+   - A socket file left at the tablet's path was replaced whenever a connection to it failed. Now only when the
+     connection is refused, which means nothing listens; any other failure is reported and the file left alone.
+   - In the measurement script a quick tap could land under the pointer where it is parked while the picture is
+     read, and was then counted as lost. No tap goes there now. The recorded runs had none within 32 pixels of it.
+
+Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
+an impression, not a count. Open: one driver, one guest, one screen size.
+
 ## Sound
 
 1. First page: raw stream and MP3 stream, volume boosted six times because the test music was quiet.
