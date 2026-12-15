@@ -354,7 +354,7 @@ The three tests of the explanation above:
 | Test | What it showed |
 |---|---|
 | The trace points | The result is handed over and not taken, as the third point says |
-| What the main thread does while it is stuck (`strace` for two seconds, `gdb` five times) | It asks the system "anything for me?" without waiting, between about 18,000 and 112,000 times a second depending on the machine the run was given; all five samples of every reading were inside that call. As the fourth point says |
+| What the main thread does while it is stuck (`strace` for two seconds, `gdb` five times) | It asks the system "anything for me?" without waiting, between about 18,000 and 115,000 times a second depending on the machine the run was given; all five samples of every reading were inside that call. As the fourth point says |
 | An experiment on 11.2.0-rc4: one line of QEMU changed, so that such a result counts as ordinary work and not as work for idle times | With the sound playing, QEMU connected again and the migration completed: healthy in all 4 cases from the monitor and all 5 with the guest program |
 
 The experiment is a test of the explanation. Whether that line is a safe repair for everything else in QEMU that
