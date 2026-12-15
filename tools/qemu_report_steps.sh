@@ -18,7 +18,8 @@
 #   -q QEMU   the emulator to start where the page says "qemu-system-i386": a path or a name
 #   -a ACCEL  also give QEMU "-accel ACCEL" (the page's command line names none)
 #   -r PAGE   the page to read (default: docs/qemu-bug-report.md of this repository)
-#   -t        also give QEMU -trace 'qio_task_thread_*' and count what it printed
+#   -t        also give QEMU -trace 'qio_task_thread_*' and count what it printed. This is the
+#             one thing the script then adds to the page's command line
 #
 # With HOLD=seconds in the environment, the stuck QEMU of reconnect-sound is kept that long
 # before the playback is ended, and its process id is printed, for a debugger.
@@ -84,6 +85,12 @@ main_thread_share() {  # per cent of one processor core used by QEMU's main thre
 count() {  # how often QEMU printed a trace point
     grep -c "^$1 " qemu-stderr.txt
 }
+counts() {  # the three counts that matter, when QEMU was asked to trace (-t)
+    [ -n "$TRACE" ] || return 0
+    echo "  background connections$1: $(count qio_task_thread_start) started," \
+         "$(count qio_task_thread_source_attach) handed to the main loop," \
+         "$(count qio_task_thread_result) taken by it"
+}
 show() {  # what a block of the page printed, set in
     printf '%s\n' "$1" | tr -d '\r' | sed 's/^/      /'
 }
@@ -122,11 +129,7 @@ run_case() {  # one case, in a folder of its own; run in a subshell
         line=$(printf '%s\n' "$out" | tr -d '\r' | grep '^line:')
         share=$(main_thread_share)
         echo "  main thread, measured over 2 s: $share %"
-        if [ -n "$TRACE" ]; then
-            echo "  background connections: $(count qio_task_thread_start) started," \
-                 "$(count qio_task_thread_source_attach) handed to the main loop," \
-                 "$(count qio_task_thread_result) taken by it"
-        fi
+        counts ""
         seen=unclear
         case $line in
             *disconnected:*) [ "$share" -lt 50 ] || seen=fault ;;
@@ -135,13 +138,17 @@ run_case() {  # one case, in a folder of its own; run in a subshell
         verdict "$name" "$seen" "$says" || exit 1
         [ "$seen" = fault ] || exit 0
         if [ -n "$TRACE" ]; then
-            echo "  QEMU's trace points, all of them:"
+            echo "  the lines of QEMU's trace points so far:"
             show "$(grep '^qio_task_thread_' qemu-stderr.txt)"
         fi
         if [ -n "${HOLD:-}" ]; then
             echo "  QEMU's process id: $QEMU_PID (kept for $HOLD s)"
             sleep "$HOLD"
-            echo "  after $HOLD s more: main thread $(main_thread_share) %"
+            out=$(. "$TOP/step5")
+            echo "  after $HOLD s more, the page's step 5 printed:"
+            show "$out"
+            echo "  main thread, measured over 2 s: $(main_thread_share) %"
+            counts ""
         fi
         out=$(. "$TOP/end1")
         echo "  the page's step that ends the playback printed:"
@@ -149,6 +156,7 @@ run_case() {  # one case, in a folder of its own; run in a subshell
         line=$(printf '%s\n' "$out" | tr -d '\r' | grep '^line:')
         share=$(main_thread_share)
         echo "  main thread, measured over 2 s: $share %"
+        counts " by now"
         seen=unclear
         case $line in
             *disconnected:*) [ "$share" -lt 50 ] || seen=fault ;;
@@ -165,6 +173,7 @@ run_case() {  # one case, in a folder of its own; run in a subshell
         status=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^Status:[[:space:]]*//p' | head -n 1)
         share=$(main_thread_share)
         echo "  main thread, measured over 2 s: $share %"
+        counts ""
         seen=unclear
         case $status in
             setup) [ "$share" -lt 50 ] || seen=fault ;;

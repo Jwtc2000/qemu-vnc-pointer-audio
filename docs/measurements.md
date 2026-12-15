@@ -243,8 +243,10 @@ Where the reports are lost (QEMU's emulated serial port, Windows, or the driver)
 ## A QEMU fault met in tablet mode
 
 Not a measurement of the pointer, but met while taking them, and the reason the relay can be the side that connects
-to the tablet's socket ([README](../README.md#which-side-listens)). Everything here was seen on one build of QEMU
-11.1 (11.1.3), on 14 and 15 December 2026.
+to the tablet's socket ([README](../README.md#which-side-listens)). It was first seen on one build of QEMU 11.1
+(11.1.3, as a distribution packages it), on 14 and 15 December 2026, and the first parts below are from that build.
+What was then seen on QEMU built from the QEMU project's own source is under
+[On QEMU built from its own source](#on-qemu-built-from-its-own-source).
 
 ### What happened
 
@@ -291,18 +293,72 @@ and the other end going away. An earlier form of the same check, the evening bef
 
 ### Why, as far as QEMU's source goes
 
-This part is a reading of QEMU's source (branch `stable-11.1`) that fits every row above. It was not followed in a
-debugger, and it is not a finding of the QEMU project.
+This part began as a reading of QEMU's source that fits every row above. On 15 December 2026 its last two points
+were put to three tests on QEMU built from source, and all three agree with them (next part). The first two points
+are still a reading of the source only, and none of it is a finding of the QEMU project.
 
 - While the Sound Blaster plays, the part of QEMU that moves its sound data (`hw/dma/i8257.c`) keeps asking QEMU's
   main loop to call it again "when idle".
 - The main loop counts such a waiting call as work that is ready each time it looks (`util/async.c`), so the things
   it only does when nothing is ready never get their turn.
-- A connection that QEMU makes again is finished by one of those things (`io/task.c`). It stays unfinished: the
-  system has made the connection, QEMU never takes note of it.
+- QEMU makes some of its connections in the background, with a helper thread. How such a connection went comes
+  back to the main loop as one of those things (`io/task.c`). So it is not collected: the helper has finished, and
+  QEMU does not take note of how it went.
+- And because something is now always waiting to be collected, the main loop no longer pauses between its rounds.
+  That is the processor core kept busy.
 
 Why a QEMU that listens is spared was not read in the source (`io/net-listener.c`); that it is spared is what the
 table shows.
+
+### On QEMU built from its own source
+
+A fault seen on one distribution's build could be that distribution's own. So on 15 December 2026 QEMU was built
+from the QEMU project's source at two points: version 11.1.4, the newest release that day (commit `d82d1839`), and
+11.2.0-rc4, the head of its master branch that day (commit `20c0565d`). The builds and every run below are the workflow
+[`qemu-upstream.yml`](../.github/workflows/qemu-upstream.yml), on a machine that GitHub provides (Ubuntu 24.04, two
+processors). Both builds have the fault.
+
+Two scripts were run on each. In the first, a 512-byte guest program plays the sound, as in the check above
+(`tools/qemu_fault_repro.sh`). In the second there is no guest program: the sound card is set playing from QEMU's
+monitor, which is how the report to the QEMU project does it (`tools/qemu_report_steps.sh`, which runs that
+report's steps as its page gives them). "Fault" means: never connected again, or never finished, and the main
+thread at 99 to 101 % of a processor core. "Healthy" means: connected or finished, and the main thread at 0 to 1 %.
+
+| Case | Sound | Runs on each build | 11.1.4 | 11.2.0-rc4 |
+|---|---|---|---|---|
+| QEMU connects and is told to connect again; the other end goes away and comes back | yes | 3 with the guest program, 3 from the monitor | fault, 6 of 6 | fault, 6 of 6 |
+| The same | no | 3 and 3 | healthy, 6 of 6 | healthy, 6 of 6 |
+| QEMU listens; the other end goes away and comes back | yes | 3 with the guest program | healthy, 3 of 3 | healthy, 3 of 3 |
+| QEMU is told to send its running guest to another QEMU (a "migration") | yes | 3 and 3 | fault, 6 of 6: it stays in its first stage, "setup" | fault, 6 of 6 |
+| The same | no | 3 and 3 | healthy, 6 of 6: "completed" | healthy, 6 of 6 |
+
+The runs of the monitor's steps in the table had QEMU's trace option added to the command line. One more run
+without it, one with the 64-bit emulator, and one more of each script with KVM, where the processor runs the guest
+itself, gave the same picture on both builds. `tools/check_qemu_reconnect.py` showed the fault on both as well.
+
+Three things came out that the first build had not shown:
+
+- **It is not only the socket.** A migration started while the card plays hangs in the same way. What the two have
+  in common is that QEMU makes the connection in the background.
+- **It ends when the sound ends.** A stuck QEMU was kept for 40 seconds more, once on each build, and stayed
+  stuck. When the sound card was then reset from the monitor, QEMU was connected and its main thread at rest three
+  seconds later. The reset did that each time it was tried, 7 of 7 on each build.
+- **Where it sticks can be seen.** QEMU can print a line at chosen points of its work ("trace points"). Where the
+  socket was tried from the monitor with the sound playing, 6 runs on each build: two background connections
+  started, two results handed to the main loop, one taken by it. The second result is the one that is not
+  collected. Without sound, 5 runs on each: four, four and four. For the migration: one started, one handed over
+  and none taken with the sound, and one, one and one without.
+
+The three tests of the explanation above:
+
+| Test | What it showed |
+|---|---|
+| The trace points | The result is handed over and not taken, as the third point says |
+| What the main thread does while it is stuck (`strace` for two seconds, `gdb` five times) | It asks the system "anything for me?" without waiting, about 19,300 times a second on 11.1.4 and about 18,000 on 11.2.0-rc4; all five samples on each build were inside that call. As the fourth point says |
+| An experiment on 11.2.0-rc4: one line of QEMU changed, so that such a result counts as ordinary work and not as work for idle times | With the sound playing, QEMU connected again and the migration completed: healthy in all 4 cases from the monitor and all 5 with the guest program |
+
+The experiment is a test of the explanation. Whether that line is a safe repair for everything else in QEMU that
+works the same way was not looked at; that is for the QEMU project.
 
 ### The relay as the side that connects
 
@@ -361,6 +417,15 @@ under "Running as services".
 It needs Linux and a QEMU for PCs, version 9.2 or newer (where the option `reconnect-ms` came in), with the `sb16`
 sound card. It takes under a minute and ends with status 1 when it saw the fault, 2 when it could not check. Run it
 as an ordinary user; it listens only on Unix sockets in a temporary folder that it removes.
+
+The two scripts of the part above need `socat` and no Python, and work the same way: Unix sockets in a temporary
+folder, removed at the end, about a minute each.
+
+    sh tools/qemu_fault_repro.sh -q /usr/bin/qemu-system-i386
+    bash tools/qemu_report_steps.sh -q /usr/bin/qemu-system-i386 -t
+
+Both end with status 0 when the fault showed where the sound plays and nowhere else, which is what they expect of a
+QEMU that has it. On a QEMU without the fault they end with status 1, and their lines say `healthy` for every case.
 
 ## What this shows, and what it does not
 

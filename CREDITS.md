@@ -118,9 +118,17 @@ or used for it, so there is no notice to carry.
 - **A check for a fault in QEMU** that tablet mode ran into (`tools/check_qemu_reconnect.py`), and the 512-byte
   program it starts QEMU with. The program is written for this check from the published port numbers and commands
   of the PC and the Sound Blaster 16; no code was taken from anywhere. The fault is QEMU's. What is this
-  repository's is noticing it, a way to show it, and a wiring that avoids it; it is not fixed here, and the
+  repository's is noticing it, ways to show it, and a wiring that avoids it; it is not fixed here, and the
   account of its cause in [docs/measurements.md](docs/measurements.md#a-qemu-fault-met-in-tablet-mode) is a reading
-  of QEMU's source, not a finding of the QEMU project.
+  of QEMU's source and three tests of that reading, not a finding of the QEMU project.
+- **The two shell scripts that show the same fault** (`tools/qemu_fault_repro.sh`, `tools/qemu_report_steps.sh`),
+  the workflow that builds QEMU from its source to run them, and **the text of the report to the QEMU project**
+  ([docs/qemu-bug-report.md](docs/qemu-bug-report.md)). Three things in that report are not this repository's: its
+  headings and its last line are the QEMU project's form for bug reports, which the project asks reporters to use;
+  the three lines of QEMU's `io/task.c` that it quotes to show where one line was added for an experiment are
+  QEMU's (GNU Lesser General Public License, version 2.1 or later); and the two earlier reports it points to as
+  possibly related are other people's work, named there. The report was drafted with an AI assistant, which its
+  first line says, as the QEMU project requires.
 - **In the sound page:** when to stretch and when to make a silence longer instead, and doing it on a live stream one
   chunk at a time. The stretching itself is the known technique named above.
 

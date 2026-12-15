@@ -69,6 +69,9 @@ jobs:
           git -C qemu checkout -q FETCH_HEAD
           test "$(git -C qemu rev-parse HEAD)" = "$COMMIT"
           echo "version file: $(cat qemu/VERSION)"
+          # For the record only: the master branch moves on, the commit above does not.
+          master=$(git ls-remote https://gitlab.com/qemu-project/qemu.git refs/heads/master | cut -f1)
+          echo "head of QEMU's master branch at this moment: $master"
       - name: Build QEMU for PCs
         run: |
           mkdir qemu/build
@@ -88,16 +91,26 @@ jobs:
           "$QEMU" -accel help
           # Newer QEMUs mark the types they treat as a security boundary. Shown so that a
           # device without the mark can be told from a QEMU that prints no marks at all.
-          echo "--- devices this QEMU marks as secure: $("$QEMU" -device help | grep -ci secure || true)"
-          "$QEMU" -device help | grep -i secure | head -n 4 || true
-          echo "--- machine types (pc, q35, isapc) and their marks:"
-          "$QEMU" -machine help | grep -E '^(pc|q35|isapc) ' || true
+          echo "--- devices this QEMU marks as secure: $("$QEMU" -device help | grep -c ', secure$' || true)"
+          "$QEMU" -device help | grep -m 4 ', secure$' || true
+          echo "--- machine types (pc, q35, isapc), and the one used when none is named:"
+          "$QEMU" -machine help | grep -E '^(pc|q35|isapc) |\(default\)' || true
+          # What the report says about QEMU's source, read from the source that was built.
+          echo "--- every place in the source that names qemu_bh_schedule_idle:"
+          git -C qemu grep -n 'qemu_bh_schedule_idle'
+          echo "--- device files that hold a request on the DMA controller:"
+          git -C qemu grep -l 'hold_DREQ' -- hw
+          echo "--- every place that runs a task in a helper thread:"
+          git -C qemu grep -n 'qio_task_run_in_thread(' -- '*.c'
       - name: The report's steps as its page gives them, three times
         run: |
           for run in 1 2 3; do
             echo "##### run $run"
             bash tools/qemu_report_steps.sh -q "$QEMU" -t
           done
+      - name: The report's steps once more, with nothing added to its command line
+        run: |
+          bash tools/qemu_report_steps.sh -q "$QEMU"
       - name: The report's steps with the 64-bit emulator
         run: |
           "$QEMU64" --version | head -n 1

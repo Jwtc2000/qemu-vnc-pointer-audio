@@ -77,6 +77,9 @@ From the basics to the technical ones, in the order they come up.
 | Sound Blaster 16 | A sound card of the 1990s. QEMU can imitate one for the guest (`-device sb16`); the guest here has it |
 | Reset | Starting the guest system afresh as if the reset button of a real computer had been pressed: nothing in it is saved first |
 | Main thread | The part of QEMU that looks after its devices and connections. The guest's processor is imitated by another part |
+| Monitor | QEMU's own command line. It takes commands such as "reset the guest" while the guest runs, and answers questions about QEMU's state |
+| Migration | QEMU sending its running guest, memory and all, to another QEMU. Nothing here uses it; it comes up because the QEMU fault below stops one |
+| `socat` | A small program that connects two things to each other. The scripts for the QEMU fault use it as the other end of a socket |
 | Step and gap | The relay sends a long pointer move as several short ones. The step is how far each one goes, the gap is the pause between them |
 | Tap, drag | A tap is a press and release in one place. A drag is a move with the button held down |
 | Software emulation (TCG) | QEMU translating the guest processor's instructions in software. Slower than KVM, where the host's processor runs them directly |
@@ -347,7 +350,7 @@ fault in QEMU, so it is no longer the way shown above:
 |---|---|---|---|
 | **QEMU listens, the relay connects** (shown above) | `server=on,wait=off` | `SMOOTH_TABLET_CONNECT` | QEMU carries on, and the relay connects again |
 | The relay listens, QEMU connects once | neither of the two options | `SMOOTH_TABLET` | QEMU carries on. The serial port then has no tablet until QEMU itself is started again. QEMU does not start at all unless the relay is already running |
-| The relay listens, QEMU connects again and again | `reconnect-ms=1000` | `SMOOTH_TABLET` | **QEMU 11.1 stops for good.** It keeps one processor core fully busy, never connects again, and the guest stands still until it is reset |
+| The relay listens, QEMU connects again and again | `reconnect-ms=1000` | `SMOOTH_TABLET` | **QEMU stops for good.** It keeps one processor core fully busy, never connects again, and the guest stands still until it is reset |
 
 A relay that is told to listen says so in its output, with this warning. The last row is how the guest here was
 wired at first. It worked until the relay was restarted while the game played music: Windows stood still at once.
@@ -366,17 +369,30 @@ What was measured, on QEMU 11.1 on 14 and 15 December 2026:
 - **The way out when it has happened** is to reset the guest (`system_reset` in QEMU's monitor, `qm reset <vmid>` on
   Proxmox VE). QEMU was itself again within two seconds; what was open in the guest is lost.
 
-Only QEMU 11.1 and the Sound Blaster 16 were tried. This script checks your QEMU, in under a minute and without a
-guest system:
+The fault was first met on a distribution's build of QEMU 11.1.3. It was then looked for, and found, in QEMU built
+from the QEMU project's own source: version 11.1.4, the newest release on 15 December 2026, and 11.2.0-rc4, the
+newest state of that source on the same day. Only the Sound Blaster 16 was tried as the sound card. This script
+checks your QEMU, in under a minute and without a guest system:
 
     python3 tools/check_qemu_reconnect.py
 
 It starts a throw-away QEMU five times, takes the other end of its serial socket away, and prints for each of the
 wirings above whether QEMU connected again and how busy it was. It ends with status 1 when it saw the fault, and
 with 2 when it could not check. It needs Linux and QEMU 9.2 or newer: an older QEMU does not know `reconnect-ms`
-under that name, and the script was not taught the old one. The
-readings from here, and what QEMU's source suggests as the reason, are in
-[docs/measurements.md](docs/measurements.md#a-qemu-fault-met-in-tablet-mode).
+under that name, and the script was not taught the old one.
+
+Two more scripts were written to report the fault to the QEMU project. They need a shell and `socat`, and no
+Python:
+
+| Script | What it does | Its status |
+|---|---|---|
+| `sh tools/qemu_fault_repro.sh` | Five cases with a 512-byte guest program that plays the sound: the three wirings above, and QEMU sending its running guest to another QEMU (a "migration") with and without sound. The migration hangs in the same way | 0 when the fault showed where the sound plays and nowhere else, 1 when a case went another way, 2 when it could not check |
+| `bash tools/qemu_report_steps.sh` | Takes the steps out of the report's page and runs them as they stand. They need no disk: the sound card is set playing from QEMU's monitor | 0 when every case went as the report says, 1 when one did not, 2 when it could not check |
+
+The report itself is [docs/qemu-bug-report.md](docs/qemu-bug-report.md). What the QEMU project asks of a report, how
+each point was met, and what is left for the person who sends it is in
+[docs/reporting-to-qemu.md](docs/reporting-to-qemu.md). It has not been sent yet. The readings, and what in QEMU's
+source causes the fault, are in [docs/measurements.md](docs/measurements.md#a-qemu-fault-met-in-tablet-mode).
 
 ### How it behaves
 
@@ -620,6 +636,11 @@ The same tests run on GitHub for every push to `main` and every pull request, on
 (`.github/workflows/tests.yml`). The type hints of the scripts are checked there as well, with mypy in strict mode.
 mypy is not part of Python's standard library, so the command above does not run it.
 
+A second workflow (`.github/workflows/qemu-upstream.yml`) is not part of these tests. It builds QEMU from the QEMU
+project's source and runs the checks for the QEMU fault on it
+([docs/reporting-to-qemu.md](docs/reporting-to-qemu.md#what-was-checked-and-how)). It takes about 20 minutes and
+runs when it is started by hand.
+
 ## Safety
 
 None of these scripts has a password or encryption of its own, and in the Quick start the VNC display has none either.
@@ -666,9 +687,12 @@ root, can open it.
   the tests, against a real QEMU without a guest system, and on the real guest with scripted moves only (50 of 50
   on target). Taps, drags and use by hand were tried with the relay listening only. What goes over the socket is
   the same either way.
-- The QEMU fault under [Which side listens](#which-side-listens) was measured on one build of QEMU 11.1, with the
-  Sound Blaster 16. Whether other versions or other sound cards have it is not known; nor is it fixed here, only
-  avoided. Two web searches in December 2026 found no report of it, which is a search that found nothing, not proof.
+- The QEMU fault under [Which side listens](#which-side-listens) was seen on QEMU 11.1.3, 11.1.4 and 11.2.0-rc4,
+  with the Sound Blaster 16. Older versions and other sound cards were not tried. It is not fixed here, only
+  avoided. A report to the QEMU project is written and has not been sent
+  ([docs/reporting-to-qemu.md](docs/reporting-to-qemu.md)). A search of QEMU's tracker and of its developers'
+  mailing list on 15 December 2026 found no report of this fault, and one open report that is probably related;
+  a search that finds nothing is not proof.
 - In tablet mode the middle button and the wheel are not passed on, a tap takes about 0.1 s to deliver, and after a
   restart of the relay the pointer goes by the mouse until the guest system is restarted.
 - Why Wacom's driver now and then acts as if a pen report had not come was not found out. With each button state
