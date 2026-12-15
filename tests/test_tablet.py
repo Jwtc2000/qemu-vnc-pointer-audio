@@ -28,7 +28,7 @@ import fake_vnc  # noqa: E402
 import test_measure_pointer as measuring  # noqa: E402
 import test_relay as base  # noqa: E402
 import vnc_pointer_relay as relay  # noqa: E402
-from fake_tablet_guest import AREA, FakeTabletGuest, read_report  # noqa: E402
+from fake_tablet_guest import AREA, FakeTabletGuest, listening, read_report  # noqa: E402
 
 SCREEN = (640, 480)
 # Pixels of a 640x480 screen and where on the tablet the measured area puts them.
@@ -70,6 +70,12 @@ def hang_up(guest: FakeTabletGuest, tablet: relay.Tablet) -> None:
     """Close a pretend guest's serial port and wait until the tablet has noticed."""
     guest.close()
     wait_until(lambda: tablet.port is None)
+
+
+def give_up(tablet: relay.Tablet, thread: threading.Thread) -> None:
+    """Make a tablet that connects stop trying, and wait until its thread has ended."""
+    tablet.closing.set()
+    thread.join(5)
 
 
 def pen(place: Tuple[int, int], buttons: Tuple[bool, bool]) -> Tuple[int, int, bool, bool]:
@@ -128,6 +134,10 @@ class Session:
 class WithTablet(unittest.TestCase):
     """A pretend tablet on a socket of its own for each test, and helpers to use it."""
 
+    # False: the tablet listens and the guest's side connects (SMOOTH_TABLET). True: the guest's
+    # side listens and the tablet connects, trying again every 20 ms (SMOOTH_TABLET_CONNECT).
+    QEMU_LISTENS = False
+
     def setUp(self):
         folder = tempfile.mkdtemp(prefix="tablet-")
         self.addCleanup(shutil.rmtree, folder, True)
@@ -136,11 +146,18 @@ class WithTablet(unittest.TestCase):
         self.notes = noting.start()
         self.addCleanup(noting.stop)
         self.tablet = relay.Tablet(relay.tablet_area(relay.TABLET_AREA), 0.002)
-        self.tablet.listen(self.path)
+        if self.QEMU_LISTENS:
+            quick = mock.patch.object(relay, "TABLET_RETRY", 0.02)
+            quick.start()
+            self.addCleanup(quick.stop)
+            self.addCleanup(give_up, self.tablet, self.tablet.connect(self.path))
+        else:
+            self.tablet.listen(self.path)
 
     def guest(self, started: bool = True) -> FakeTabletGuest:
         """A pretend guest on the tablet's socket, by default with its driver started."""
-        guest = FakeTabletGuest(self.path)
+        listener = listening(self.path) if self.QEMU_LISTENS else None
+        guest = FakeTabletGuest(self.path, listener=listener)
         self.addCleanup(hang_up, guest, self.tablet)
         self.assertTrue(wait_until(lambda: self.tablet.port is not None))
         if started:
@@ -218,6 +235,16 @@ class PenReports(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit):
                     relay.tablet_area(text)
+
+    def test_both_ways_of_meeting_qemu_at_once_are_refused(self):
+        both = mock.patch.multiple(
+            relay, TABLET="/nowhere/a.sock", TABLET_CONNECT="/nowhere/b.sock")
+        with both, mock.patch.object(socket, "socket") as opened:
+            with self.assertRaises(SystemExit) as refused:
+                relay.main()
+        self.assertIn("not both", str(refused.exception))
+        # Refused before anything was opened or listened on.
+        opened.assert_not_called()
 
 
 class DriverQuestions(WithTablet):
@@ -566,6 +593,13 @@ class SocketFile(unittest.TestCase):
         self.notes = noting.start()
         self.addCleanup(noting.stop)
 
+    def test_listening_warns_about_a_qemu_that_connects_again_and_again(self):
+        relay.Tablet(AREA, 0.0).listen(self.path)
+        said = " ".join(str(call.args[0]) for call in self.notes.call_args_list)
+        self.assertIn("reconnect-ms", said)
+        self.assertIn("do not stop this relay while the guest runs", said)
+        self.assertIn(self.path, said)
+
     def test_it_is_for_this_user_only(self):
         relay.Tablet(AREA, 0.0).listen(self.path)
         mode = os.stat(self.path).st_mode
@@ -606,6 +640,86 @@ class SocketFile(unittest.TestCase):
             relay.Tablet(AREA, 0.0).listen(os.path.join(self.path, "no", "such", "folder"))
 
 
+class QemuListens(WithTablet):
+    """The other way round: the guest's side listens on the socket and the tablet connects."""
+
+    QEMU_LISTENS = True
+    NOT_YET = "no connection to QEMU's socket"
+
+    def tries(self) -> int:
+        """How many times the tablet has said that it could not connect yet."""
+        return self.noted().count(self.NOT_YET)
+
+    def test_once_the_driver_asked_the_pen_is_used_and_the_mouse_left_alone(self):
+        guest = self.guest()
+        session = Session(self, self.tablet)
+        session.point(0, MIDDLE)
+        session.point(1, MIDDLE)
+        session.point(0, MIDDLE)
+        self.assert_reports(guest, twice((MIDDLE, HOVER), (MIDDLE, TIP), (MIDDLE, HOVER)))
+        self.assertEqual(session.mouse_messages(), [])
+
+    def test_it_keeps_trying_until_the_socket_is_there_and_says_why_once(self):
+        # Seven or so tries by now, at 20 ms each.
+        time.sleep(0.15)
+        self.assertIsNone(self.tablet.port)
+        self.assertEqual(self.tries(), 1)
+        self.assertIn("No such file", self.noted())
+        self.guest()
+        self.assertEqual(self.tries(), 1)
+
+    def test_before_there_is_a_connection_the_mouse_is_used(self):
+        session = Session(self, self.tablet)
+        session.point(0, MIDDLE)
+        self.assertEqual(session.mouse_messages()[-1], ("p", 0) + MIDDLE)
+
+    def test_when_the_connection_ends_it_connects_again_and_the_driver_has_to_ask_again(self):
+        guest = self.guest()
+        session = Session(self, self.tablet)
+        session.point(0, MIDDLE)
+        self.assert_reports(guest, twice((MIDDLE, HOVER)))
+        hang_up(guest, self.tablet)
+        again = self.guest(started=False)
+        session.point(0, ELSEWHERE)
+        self.assertEqual(session.mouse_messages()[-1], ("p", 0) + ELSEWHERE)
+        again.start_driver()
+        self.assertTrue(wait_until(self.tablet.in_use))
+        session.point(0, FAR_CORNER)
+        self.assert_reports(again, twice((FAR_CORNER, HOVER)))
+
+    def test_a_socket_file_nothing_listens_on_is_left_where_it_is(self):
+        # What a QEMU that has stopped can leave behind. The file is QEMU's to remove.
+        left_behind = socket.socket(socket.AF_UNIX)
+        left_behind.bind(self.path)
+        left_behind.close()
+        self.assertTrue(wait_until(lambda: "Connection refused" in self.noted()))
+        time.sleep(0.1)
+        self.assertTrue(stat.S_ISSOCK(os.stat(self.path).st_mode))
+        self.assertEqual(self.noted().count("Connection refused"), 1)
+        self.guest()
+
+    @unittest.skipIf(os.geteuid() == 0, "root may open any socket file")
+    def test_a_socket_it_may_not_open_yet_is_tried_until_it_may(self):
+        # As when QEMU runs as another user and its socket is handed over a moment later.
+        listener = listening(self.path)
+        self.addCleanup(listener.close)
+        os.chmod(self.path, 0)
+        self.assertTrue(wait_until(lambda: "Permission denied" in self.noted()))
+        time.sleep(0.1)
+        self.assertIsNone(self.tablet.port)
+        self.assertEqual(self.noted().count("Permission denied"), 1)
+        os.chmod(self.path, 0o600)
+        self.assertTrue(wait_until(lambda: self.tablet.port is not None))
+
+    def test_after_it_is_told_to_give_up_it_does_not_connect_again(self):
+        self.tablet.closing.set()
+        time.sleep(0.1)
+        listener = listening(self.path)
+        self.addCleanup(listener.close)
+        time.sleep(0.1)
+        self.assertIsNone(self.tablet.port)
+
+
 class WholeWayThrough(unittest.TestCase):
     """The measurement tool, the relay in tablet mode and a pretend guest, read from the picture.
 
@@ -629,12 +743,13 @@ class WholeWayThrough(unittest.TestCase):
 
     def guest(
         self, width: int = 640, height: int = 480, assumed: str = relay.TABLET_AREA,
-        drop_every: int = 0,
+        drop_every: int = 0, qemu_listens: bool = False,
     ) -> Tuple[fake_vnc.FakeDisplay, FakeTabletGuest]:
         """A pretend guest with a screen, a 127-pixel mouse and a started tablet driver.
 
         assumed is the relay's SMOOTH_TABLET_AREA; the pretend driver always uses the real one.
-        With drop_every=N the pretend driver drops every Nth report.
+        With drop_every=N the pretend driver drops every Nth report. With qemu_listens the
+        guest's side listens on the socket and the tablet connects to it.
         """
         folder = tempfile.mkdtemp(prefix="tablet-")
         self.addCleanup(shutil.rmtree, folder, True)
@@ -645,11 +760,16 @@ class WholeWayThrough(unittest.TestCase):
         display = fake_vnc.FakeDisplay(width, height, limit=127)
         self.addCleanup(display.close)
         tablet = relay.Tablet(relay.tablet_area(assumed), 0.0)
-        tablet.listen(path)
+        listener = None
+        if qemu_listens:
+            listener = listening(path)
+            self.addCleanup(give_up, tablet, tablet.connect(path))
+        else:
+            tablet.listen(path)
         using = mock.patch.multiple(relay, TARGET=display.port, tablet=tablet)
         using.start()
         self.addCleanup(using.stop)
-        guest = FakeTabletGuest(path, display, drop_every=drop_every)
+        guest = FakeTabletGuest(path, display, drop_every=drop_every, listener=listener)
         self.addCleanup(hang_up, guest, tablet)
         guest.start_driver()
         self.assertTrue(wait_until(tablet.in_use))
@@ -664,6 +784,13 @@ class WholeWayThrough(unittest.TestCase):
         printed = self.measure()
         self.assertIn("On target (error 0): 5.", measuring.summary(printed))
         self.assertNotIn("Longer moves: 0 on target of 0.", measuring.summary(printed))
+        self.assertEqual(display.mouse_messages, 0)
+        self.assertGreater(len(guest.reports), 5)
+
+    def test_jumps_land_on_target_when_the_guests_side_listens(self):
+        display, guest = self.guest(qemu_listens=True)
+        printed = self.measure()
+        self.assertIn("On target (error 0): 5.", measuring.summary(printed))
         self.assertEqual(display.mouse_messages, 0)
         self.assertGreater(len(guest.reports), 5)
 

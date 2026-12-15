@@ -1,7 +1,9 @@
 """A pretend guest with a driver for a Wacom serial tablet, for tests that need no QEMU.
 
 It connects to the Unix socket of the relay's pretend tablet, as QEMU does for the guest's serial
-port, and then behaves the way Wacom's Windows 95 driver was seen to behave on a real guest:
+port, or takes the tablet's connection from a socket it is given (listening(), below), as a QEMU
+that listens does. Then it behaves the way Wacom's Windows 95 driver was seen to behave on a real
+guest:
 
 - It asks for the model five times, stops the pen reports, sends the command TS, asks for pen
   reports and then sets two things a real tablet has (SU, IT), in that order.
@@ -21,6 +23,7 @@ and draws while the tip is pressed, so a test can read the result back from the 
 """
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import time
@@ -50,6 +53,21 @@ TIP_PRESSED: Tuple[Bits, ...] = ((3, 3, 1),)
 SIDE_PRESSED: Tuple[Bits, ...] = ((3, 4, 1),)
 # The top bit of the pressure is sent the other way up: 0 for the upper half.
 PRESSURE_TOP_BIT = 0x80
+
+
+def listening(path: str) -> socket.socket:
+    """A Unix socket that listens at path, as QEMU's does with server=on.
+
+    Like QEMU, it first removes a socket file that an earlier one left behind.
+    """
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen(1)
+    return listener
 
 
 def value_of(data: bytes, parts: Tuple[Bits, ...]) -> int:
@@ -82,16 +100,26 @@ class FakeTabletGuest:
         display: Optional[fake_vnc.FakeDisplay] = None,
         area: Tuple[float, float, float, float] = AREA,
         drop_every: int = 0,
+        listener: Optional[socket.socket] = None,
     ) -> None:
-        """Connect to the pretend tablet. The driver is not started yet: see start_driver()."""
+        """Connect to the pretend tablet. The driver is not started yet: see start_driver().
+
+        With a listener (see listening()) the guest's side is the one that listens: the tablet's
+        connection is taken from it, waiting up to five seconds for the tablet to connect.
+        """
         self.display = display
         self.area = area
         # With N above 0, every Nth report is dropped: it counts here and has no effect.
         self.drop_every = drop_every
         self.arrived = 0
         self.dropped = 0
-        self.port = socket.socket(socket.AF_UNIX)
-        self.port.connect(path)
+        self.listener = listener
+        if listener is None:
+            self.port = socket.socket(socket.AF_UNIX)
+            self.port.connect(path)
+        else:
+            listener.settimeout(5)
+            self.port, _address = listener.accept()
         self.port.settimeout(0.05)
         # Every pen report read so far, and every other byte the tablet sent.
         self.reports: List[Report] = []
@@ -105,11 +133,16 @@ class FakeTabletGuest:
         self.thread.start()
 
     def close(self) -> None:
-        """Hang up, as QEMU does when the virtual machine stops. Closing twice does no harm."""
+        """Hang up, as QEMU does when the virtual machine stops. Closing twice does no harm.
+
+        A guest that listens stops listening as well; its socket file stays where it is.
+        """
         self.closed = True
         self.reading.set()
         self.thread.join(2)
         self.port.close()
+        if self.listener is not None:
+            self.listener.close()
 
     def send(self, data: bytes) -> None:
         """Send bytes to the tablet, as the driver."""

@@ -57,6 +57,20 @@ what is not is in `CREDITS.md`.
    - In the measurement script a quick tap could land under the pointer where it is parked while the picture is
      read, and was then counted as lost. No tap goes there now. The recorded runs had none within 32 pixels of it.
 
+10. **QEMU stood still when the relay was restarted.** A newer relay was put in place under the running guest while
+    the game played music, and Windows stopped reacting at once: QEMU's main thread had one processor core fully
+    busy and never connected to the relay again. First guess, a snapshot taken a moment before: wrong, the same
+    with no snapshot. Second guess, the relay: wrong as well. It happens with no relay and no guest system, to a
+    QEMU 11.1 that is told to connect to a socket again and again (`reconnect-ms`) while its Sound Blaster plays.
+    Twice of twice on the real guest with music, never in two tries with Windows silent.
+    `tools/check_qemu_reconnect.py` is that check, for anyone's QEMU.
+11. **The relay can be the side that connects** (`SMOOTH_TABLET_CONNECT`), to a socket that QEMU listens on
+    (`server=on,wait=off`). A QEMU wired that way did not have the fault. The relay tries every second while there
+    is nothing to connect to, or nothing it may open, and says why once. Tried against QEMU 11.1 with its sound
+    card playing and no guest system: relay first, relay restarted three times, relay killed, QEMU killed, and the
+    two were connected again each time. The README now shows this wiring; the older one (`SMOOTH_TABLET`) stays,
+    with a warning. Not yet tried on the real guest.
+
 Tried by hand from a touch viewer the evening it was installed: "cursor sync is perfect". That is one session and
 an impression, not a count. Open: one driver, one guest, one screen size.
 

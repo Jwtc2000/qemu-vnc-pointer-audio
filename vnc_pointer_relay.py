@@ -26,17 +26,19 @@ Limits: with any other security type (TLS, SASL), a protocol version other than 
 or after a viewer message this relay does not know, the connection is passed through unchanged
 and one line on standard error says so. Listens on 127.0.0.1 only; connects to 127.0.0.1 only.
 
-Tablet mode (optional, SMOOTH_TABLET): for a guest that has a driver for a Wacom serial tablet;
-Windows 95 with Wacom's own PenPartner driver is the one tried. The relay then also plays such a
-tablet on the guest's serial port. It listens on a Unix socket, QEMU connects to that as the
-guest's serial port, and once the guest's driver has asked for pen reports every pointer message
-from a viewer goes to the guest as a report that says where the pointer is, in place of mouse
-steps: no steps, no push into the corner, nothing to drift. The left button is the pen's tip,
-the right button its side switch. Reports go out SMOOTH_TABLET_GAP seconds apart, and every state
-that a button press or release depends on goes out twice: Wacom's driver was measured to drop a
-report now and then when it follows another closely, and a real tablet repeats itself all the
-time. While the guest is not using the tablet (its driver has not started, or the guest has left
-a report unread for TABLET_PATIENCE seconds), pointer messages go to the mouse as before.
+Tablet mode (optional, SMOOTH_TABLET_CONNECT): for a guest that has a driver for a Wacom serial
+tablet; Windows 95 with Wacom's own PenPartner driver is the one tried. The relay then also plays
+such a tablet on the guest's serial port. The two meet on a Unix socket that QEMU uses as the
+guest's serial port: either QEMU listens on it and the relay connects (SMOOTH_TABLET_CONNECT, the
+way to prefer), or the relay listens and QEMU connects (SMOOTH_TABLET). Once the guest's driver
+has asked for pen reports every pointer message from a viewer goes to the guest as a report that
+says where the pointer is, in place of mouse steps: no steps, no push into the corner, nothing to
+drift. The left button is the pen's tip, the right button its side switch. Reports go out
+SMOOTH_TABLET_GAP seconds apart, and every state that a button press or release depends on goes
+out twice: Wacom's driver was measured to drop a report now and then when it follows another
+closely, and a real tablet repeats itself all the time. While the guest is not using the tablet
+(its driver has not started, or the guest has left a report unread for TABLET_PATIENCE seconds),
+pointer messages go to the mouse as before.
 
 Credit: giving an old guest a serial Wacom tablet is QEMU's idea ("-chardev wctablet",
 chardev/wctablet.c, by Anatoli Huseu1 and Gerd Hoffmann), and the driver in the guest is Wacom's.
@@ -47,10 +49,16 @@ further down in this file, where those parts begin, and CREDITS.md lists them on
 layout of a pen report is Wacom's "protocol IV"; its button and pressure bits were learned by
 reading the Linux kernel's driver for these tablets, and no code of the kernel's is used here.
 
+Which side listens: prefer SMOOTH_TABLET_CONNECT. Measured on QEMU 11.1: a QEMU that connects
+(and re-connects) to the relay's socket stops for good when the relay goes away while the guest
+plays sound through a Sound Blaster, and the guest stands still with it. A QEMU that listens
+does not. The README has the measurement.
+
 Environment: SMOOTH_LISTEN (default 5910), SMOOTH_TARGET (default 5911), SMOOTH_STEP (110),
-SMOOTH_GAP (0.035), SMOOTH_MAX (viewers at once, 8). For tablet mode: SMOOTH_TABLET (path of the
-Unix socket; unset means no tablet), SMOOTH_TABLET_GAP (0.02), SMOOTH_TABLET_AREA (the part of
-the tablet the guest's driver spreads over the screen: left,top,right,bottom).
+SMOOTH_GAP (0.035), SMOOTH_MAX (viewers at once, 8). For tablet mode, one of SMOOTH_TABLET_CONNECT
+(path of a Unix socket QEMU listens on) and SMOOTH_TABLET (path of a Unix socket to create and
+listen on); neither means no tablet. With either: SMOOTH_TABLET_GAP (0.02), SMOOTH_TABLET_AREA
+(the part of the tablet the guest's driver spreads over the screen: left,top,right,bottom).
 """
 from __future__ import annotations
 
@@ -70,6 +78,7 @@ STEP = int(os.environ.get("SMOOTH_STEP", "110"))
 GAP = float(os.environ.get("SMOOTH_GAP", "0.035"))
 MAX = int(os.environ.get("SMOOTH_MAX", "8"))
 TABLET = os.environ.get("SMOOTH_TABLET", "")
+TABLET_CONNECT = os.environ.get("SMOOTH_TABLET_CONNECT", "")
 TABLET_GAP = float(os.environ.get("SMOOTH_TABLET_GAP", "0.02"))
 TABLET_AREA = os.environ.get("SMOOTH_TABLET_AREA", "167.9,166.1,4872.9,3613.0")
 
@@ -148,6 +157,8 @@ TABLET_LINE = b"96,N,8,0"
 # Seconds the guest gets to read a pen report. After that it counts as not using the tablet, and
 # pointer messages go to the mouse until it has read what is waiting.
 TABLET_PATIENCE = 2.0
+# Seconds between two tries to connect to a socket QEMU listens on (SMOOTH_TABLET_CONNECT).
+TABLET_RETRY = 1.0
 # Seconds between two looks at whether the guest has read the report before.
 TABLET_POLL = 0.002
 # More than this from the guest's driver without the end of a command is thrown away. The number
@@ -280,8 +291,9 @@ def tablet_area(text: str) -> Area:
 class Tablet:
     """A pretend Wacom PenPartner on the guest's serial port: one, shared by all viewers.
 
-    QEMU connects to the Unix socket this listens on and hands that connection to the guest as a
-    serial port. The guest's driver asks what is there, is answered, and then asks for pen
+    QEMU hands one connection of a Unix socket to the guest as a serial port: the one it makes to
+    the socket this listens on (listen), or the one this makes to a socket QEMU listens on
+    (connect). The guest's driver asks what is there, is answered, and then asks for pen
     reports (the command ST). From then on report() turns a viewer's pointer message into
     reports of where the pen is and which of its buttons are pressed.
 
@@ -320,6 +332,8 @@ class Tablet:
         self.lapsed = False
         # What the driver has sent that is not a whole command yet.
         self.partial = b""
+        # Set to make connect()'s thread give up: it then neither tries nor connects again.
+        self.closing = threading.Event()
 
     # ---- The guest's side
 
@@ -357,6 +371,9 @@ class Tablet:
         finally:
             os.umask(usual)
         listener.listen(1)
+        note("tablet: listening on %s. If QEMU is told to connect to it again and again"
+             " (reconnect-ms), do not stop this relay while the guest runs: see \"Which side"
+             " listens\" in the README" % path)
         threading.Thread(target=self.serve, args=(listener,), daemon=True).start()
 
     def serve(self, listener: socket.socket) -> None:
@@ -368,19 +385,57 @@ class Tablet:
                 note("tablet: accept failed: %s" % error)
                 time.sleep(1)
                 continue
-            self.connected(port)
+            self.attend(port)
+
+    def connect(self, path: str) -> threading.Thread:
+        """Connect to a Unix socket that QEMU listens on, on a thread of its own.
+
+        Nothing is created here: the socket file is QEMU's, and so is the say over who may open
+        it. That QEMU has not started yet is the usual case and no error. The thread is handed
+        back for a caller that wants to wait for its end (see closing).
+        """
+        thread = threading.Thread(target=self.stay_connected, args=(path,), daemon=True)
+        thread.start()
+        return thread
+
+    def stay_connected(self, path: str) -> None:
+        """Connect to QEMU's socket, read what the guest's driver sends, and connect again.
+
+        While there is nothing to connect to (the virtual machine is not running, or its socket
+        may not be opened yet) this tries again every TABLET_RETRY seconds and says why once.
+        """
+        said = ""
+        while not self.closing.is_set():
+            port = socket.socket(socket.AF_UNIX)
             try:
-                while True:
-                    data = port.recv(4096)
-                    if not data:
-                        break
-                    self.heard(data)
-            except OSError:
-                pass
-            self.gone(port)
+                port.connect(path)
+            except OSError as error:
+                port.close()
+                why = error.strerror or str(error)
+                if why != said:
+                    note("tablet: no connection to QEMU's socket %s yet (%s); trying again every"
+                         " %g s" % (path, why, TABLET_RETRY))
+                    said = why
+                self.closing.wait(TABLET_RETRY)
+                continue
+            said = ""
+            self.attend(port)
+
+    def attend(self, port: socket.socket) -> None:
+        """Read what the guest's driver sends over one connection, until that connection ends."""
+        self.connected(port)
+        try:
+            while True:
+                data = port.recv(4096)
+                if not data:
+                    break
+                self.heard(data)
+        except OSError:
+            pass
+        self.gone(port)
 
     def connected(self, port: socket.socket) -> None:
-        """QEMU has connected: the guest has a serial port with this tablet on it."""
+        """QEMU and this are connected: the guest has a serial port with this tablet on it."""
         with self.lock:
             note("tablet: QEMU connected; waiting for the guest's driver to ask for pen reports")
             self.port = port
@@ -624,7 +679,7 @@ class Tablet:
                 self.lapsed = True
 
 
-# The pretend tablet, when SMOOTH_TABLET is set; main() creates it.
+# The pretend tablet, when SMOOTH_TABLET_CONNECT or SMOOTH_TABLET is set; main() creates it.
 tablet: Optional[Tablet] = None
 
 
@@ -1029,12 +1084,17 @@ def main() -> None:
         sys.exit("vnc_pointer_relay: SMOOTH_STEP must be 1 to 127 and SMOOTH_GAP 0 or more")
     if TABLET_GAP < 0:
         sys.exit("vnc_pointer_relay: SMOOTH_TABLET_GAP must be 0 or more")
+    if TABLET and TABLET_CONNECT:
+        sys.exit("vnc_pointer_relay: set SMOOTH_TABLET_CONNECT or SMOOTH_TABLET, not both")
     area = tablet_area(TABLET_AREA)
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", LISTEN))
     listener.listen(8)
-    if TABLET:
+    if TABLET_CONNECT:
+        tablet = Tablet(area, TABLET_GAP)
+        tablet.connect(TABLET_CONNECT)
+    elif TABLET:
         tablet = Tablet(area, TABLET_GAP)
         tablet.listen(TABLET)
     accept_viewers(listener)
